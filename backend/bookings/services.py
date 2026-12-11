@@ -1,0 +1,347 @@
+"""Booking business logic. Everything that changes money or slot state runs inside a DB transaction."""
+import math
+import re
+import uuid
+from datetime import UTC, datetime, timedelta
+
+from django.conf import settings
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+
+from catalog import store
+from core import outbox
+from core.errors import bad_request, conflict, not_found
+from core.ids import new_order_id, new_token, sha256
+from core.timeutil import UNIT_MIN, days_in_month, from_minutes, ist_to_utc, to_minutes, today_ist, unit_key
+
+from . import notify
+from .models import Booking, Payment, SlotLock
+
+B = lambda: settings.BOOKING  # noqa: E731 - read lazily so tests can override settings
+UTR_RE = re.compile(r"^[A-Za-z0-9]{8,30}$")
+ACTIVE = (Booking.Status.PENDING_PAYMENT, Booking.Status.PAYMENT_SUBMITTED, Booking.Status.CONFIRMED)
+
+
+# ---------------------------------------------------------------- history / index
+def record(booking, event, actor=None, data=None):
+    """Append to the booking history (stored in MongoDB by the outbox) and refresh the search index."""
+    outbox.enqueue("history", {
+        "event_id": str(uuid.uuid4()), "order_id": booking.order_id, "event": event, "actor": actor,
+        "data": data or {}, "at": datetime.now(UTC).isoformat()})
+    outbox.enqueue("index_booking", {"order_id": booking.order_id})
+
+
+def _actor(user):
+    return f"admin:{user.pk}" if user and user.is_staff else (f"user:{user.pk}" if user else "guest")
+
+
+# ---------------------------------------------------------------- slots
+def _units(d, start_min, duration):
+    count = math.ceil((duration + B()["BUFFER_MINUTES"]) / UNIT_MIN)
+    return [unit_key(d, m) for m in (start_min + i * UNIT_MIN for i in range(count)) if m < 24 * 60]
+
+
+def _work_range():
+    return to_minutes(B()["WORK_START"]), to_minutes(B()["WORK_END"])
+
+
+def _taken(d_from, d_to, now):
+    qs = SlotLock.objects.filter(unit__gte=f"{d_from.isoformat()}T0000", unit__lte=f"{d_to.isoformat()}T2359")
+    qs = qs.filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+    return set(qs.values_list("unit", flat=True))
+
+
+def _slot_state(d, start_min, duration, taken, now):
+    ws, we = _work_range()
+    if start_min < ws or start_min + duration > we:
+        return False, "outside_hours"
+    if ist_to_utc(d, from_minutes(start_min)) < now + timedelta(hours=B()["MIN_LEAD_HOURS"]):
+        return False, "too_soon"
+    if d > today_ist(now) + timedelta(days=B()["MAX_ADVANCE_DAYS"]):
+        return False, "too_far"
+    if any(u in taken for u in _units(d, start_min, duration)):
+        return False, "booked"
+    return True, None
+
+
+def slots_for_date(puja, d, now=None):
+    now = now or datetime.now(UTC)
+    expire_stale(now)
+    ws, we = _work_range()
+    taken = _taken(d, d, now)
+    out = []
+    for m in range(ws, we, UNIT_MIN):
+        if m + puja["duration_min"] > we:
+            break
+        ok, reason = _slot_state(d, m, puja["duration_min"], taken, now)
+        out.append({"time": from_minutes(m), "end_time": from_minutes(m + puja["duration_min"]),
+                    "available": ok, **({"reason": reason} if reason else {})})
+    return out
+
+
+def calendar_for_month(puja, year, month, now=None):
+    now = now or datetime.now(UTC)
+    expire_stale(now)
+    days = days_in_month(year, month)
+    taken = _taken(days[0], days[-1], now)
+    ws, we = _work_range()
+    res = []
+    for d in days:
+        n = sum(1 for m in range(ws, we, UNIT_MIN) if m + puja["duration_min"] <= we
+                and _slot_state(d, m, puja["duration_min"], taken, now)[0])
+        res.append({"date": d.isoformat(), "available_slots": n})
+    return res
+
+
+def resolve_slot(puja, d, hhmm, now=None):
+    now = now or datetime.now(UTC)
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", hhmm or ""):
+        raise bad_request("invalid_time", "time must be HH:MM")
+    m = to_minutes(hhmm)
+    if m % UNIT_MIN:
+        raise bad_request("invalid_time", f"time must be on a {UNIT_MIN}-minute boundary")
+    ok, reason = _slot_state(d, m, puja["duration_min"], set(), now)  # 'booked' is decided by the DB constraint
+    if not ok:
+        msgs = {"outside_hours": "That time is outside working hours or the puja would run past closing time.",
+                "too_soon": f"Bookings need at least {B()['MIN_LEAD_HOURS']} hours notice.",
+                "too_far": f"Bookings open up to {B()['MAX_ADVANCE_DAYS']} days ahead."}
+        raise bad_request(reason, msgs[reason])
+    start = ist_to_utc(d, hhmm)
+    return start, start + timedelta(minutes=puja["duration_min"]), _units(d, m, puja["duration_min"])
+
+
+# ---------------------------------------------------------------- pricing
+def compute_quote(puja, package_key, add_on_keys, festival, festivals):
+    pkg = next((p for p in puja["packages"] if p["key"] == package_key), None) if package_key else puja["packages"][0]
+    if pkg is None:
+        raise bad_request("invalid_package", "Unknown package for this puja")
+    seen, chosen = set(), []
+    for key in add_on_keys or []:
+        if key in seen:
+            continue
+        seen.add(key)
+        a = next((x for x in puja.get("add_ons", []) if x["key"] == key), None)
+        if a is None:
+            raise bad_request("invalid_add_on", f"Unknown add-on '{key}'")
+        if pkg["includes_materials"] and a.get("included_in_full"):
+            raise bad_request("add_on_included", f"'{a['name']}' is already included in the {pkg['name']}")
+        chosen.append({"key": a["key"], "name": a["name"], "price": a["price"]})
+    if festival and festival not in festivals:
+        raise bad_request("invalid_festival", "Unknown festival")
+    subtotal = pkg["price"] + sum(a["price"] for a in chosen)
+    pct = B()["FESTIVAL_ADVANCE_PERCENT"] if festival else B()["ADVANCE_PERCENT"]
+    advance = min(subtotal, math.ceil(subtotal * pct / 100))
+    return {"package": {"key": pkg["key"], "name": pkg["name"], "price": pkg["price"],
+                        "includes_materials": pkg["includes_materials"]},
+            "add_ons": chosen, "festival": festival or "", "subtotal": subtotal, "total": subtotal,
+            "advance_percent": pct, "advance_amount": advance, "balance_amount": subtotal - advance}
+
+
+# ---------------------------------------------------------------- lifecycle
+def expire_stale(now=None):
+    now = now or datetime.now(UTC)
+    ids = list(Booking.objects.filter(status=Booking.Status.PENDING_PAYMENT, hold_expires_at__lt=now)
+               .values_list("id", flat=True)[:100])
+    for pk in ids:
+        with transaction.atomic():
+            b = Booking.objects.select_for_update().get(pk=pk)
+            if b.status != Booking.Status.PENDING_PAYMENT or not b.hold_expires_at or b.hold_expires_at >= now:
+                continue
+            b.status = Booking.Status.EXPIRED
+            b.save(update_fields=["status", "updated_at"])
+            SlotLock.objects.filter(booking=b).delete()
+            record(b, "expired", "system")
+            notify.booking_expired(b)
+    return len(ids)
+
+
+def create_booking(d, user=None, now=None):
+    now = now or datetime.now(UTC)
+    expire_stale(now)
+    puja = store.get_puja(d["puja"])
+    if not puja:
+        raise not_found("Puja not found")
+    q = compute_quote(puja, d.get("package"), d.get("add_ons"), d.get("festival"), store.list_festivals())
+    start, end, units = resolve_slot(puja, d["date"], d["time"], now)
+    hold = now + timedelta(minutes=B()["HOLD_MINUTES"])
+    raw_token = new_token()
+    c, a = d["customer"], d["address"]
+    order_id = new_order_id()
+    while Booking.objects.filter(order_id=order_id).exists():
+        order_id = new_order_id()
+    with transaction.atomic():
+        b = Booking.objects.create(
+            order_id=order_id, user=user if user and user.is_authenticated else None, access_token_hash=sha256(raw_token),
+            customer_name=c["name"], customer_phone=c["phone"], customer_email=c.get("email") or "",
+            puja_slug=puja["slug"], puja_name=puja["name"], package_key=q["package"]["key"],
+            package_name=q["package"]["name"], package_price=q["package"]["price"],
+            includes_materials=q["package"]["includes_materials"], add_ons=q["add_ons"], festival=q["festival"],
+            notes=d.get("notes") or "", address_line1=a["line1"], address_line2=a.get("line2") or "", city=a["city"],
+            state=a["state"], pincode=a["pincode"], landmark=a.get("landmark") or "", latitude=a.get("lat"),
+            longitude=a.get("lng"), date=d["date"], time=d["time"], start_at=start, end_at=end,
+            duration_min=puja["duration_min"], subtotal=q["subtotal"], total=q["total"],
+            advance_percent=q["advance_percent"], advance_amount=q["advance_amount"],
+            balance_amount=q["balance_amount"], hold_expires_at=hold)
+        try:
+            with transaction.atomic():  # savepoint: a clash must not poison the outer transaction
+                SlotLock.objects.bulk_create([SlotLock(unit=u, booking=b, expires_at=hold) for u in units])
+        except IntegrityError:
+            raise conflict("slot_taken", "That time was just booked by someone else. Please pick another slot.") from None
+        record(b, "created", _actor(user), {"total": b.total, "advance": b.advance_amount, "start": start.isoformat()})
+        notify.booking_created(b)
+    return b, raw_token
+
+
+def _locked(booking_id):
+    return Booking.objects.select_for_update().get(pk=booking_id)
+
+
+def submit_payment(booking, kind, utr, user=None, now=None):
+    now = now or datetime.now(UTC)
+    utr = (utr or "").strip().upper()
+    if not UTR_RE.fullmatch(utr):
+        raise bad_request("invalid_utr", "UTR must be 8-30 letters or digits")
+    with transaction.atomic():
+        b = _locked(booking.pk)
+        if kind == Payment.Kind.ADVANCE:
+            if b.status == Booking.Status.EXPIRED:
+                raise conflict("booking_expired", "This booking expired. Please book again.")
+            if b.status != Booking.Status.PENDING_PAYMENT:
+                raise conflict("not_awaiting_advance", f"Advance cannot be submitted while booking is {b.status}")
+            amount = b.advance_amount
+        else:
+            if b.status != Booking.Status.CONFIRMED or b.total - b.paid_amount <= 0:
+                raise conflict("no_balance_due", "There is no balance due on this booking")
+            if b.payments.filter(kind=kind, status=Payment.Status.SUBMITTED).exists():
+                raise conflict("payment_pending", "A balance payment is already waiting for verification")
+            amount = b.total - b.paid_amount
+        try:
+            with transaction.atomic():
+                p = Payment.objects.create(booking=b, kind=kind, amount=amount, utr=utr)
+        except IntegrityError:
+            raise conflict("utr_used", "This UTR has already been submitted") from None
+        if kind == Payment.Kind.ADVANCE:
+            b.status, b.hold_expires_at = Booking.Status.PAYMENT_SUBMITTED, None
+            b.save(update_fields=["status", "hold_expires_at", "updated_at"])
+            SlotLock.objects.filter(booking=b).update(expires_at=None)
+        record(b, "payment_submitted", _actor(user), {"payment": p.pk, "kind": kind, "amount": amount, "utr": utr})
+        notify.payment_submitted(b, p)
+    return p
+
+
+def verify_payment(payment_id, admin):
+    with transaction.atomic():
+        p = Payment.objects.select_for_update().select_related("booking").get(pk=payment_id)
+        b = _locked(p.booking_id)
+        if p.status != Payment.Status.SUBMITTED:
+            raise conflict("payment_not_pending", f"Payment is already {p.status}")
+        wanted = Booking.Status.PAYMENT_SUBMITTED if p.kind == Payment.Kind.ADVANCE else Booking.Status.CONFIRMED
+        if b.status != wanted:
+            raise conflict("booking_not_payable", f"Booking is {b.status}; reject this payment instead")
+        p.status, p.verified_at, p.verified_by = Payment.Status.VERIFIED, datetime.now(UTC), admin
+        p.save(update_fields=["status", "verified_at", "verified_by"])
+        b.paid_amount += p.amount
+        fields = ["paid_amount", "updated_at"]
+        if p.kind == Payment.Kind.ADVANCE:
+            b.status = Booking.Status.CONFIRMED
+            fields.append("status")
+        b.save(update_fields=fields)
+        record(b, "payment_verified", _actor(admin), {"payment": p.pk, "amount": p.amount, "kind": p.kind})
+        if p.kind == Payment.Kind.ADVANCE:
+            record(b, "confirmed", _actor(admin))
+            notify.booking_confirmed(b)
+        else:
+            notify.balance_received(b)
+    return p
+
+
+def reject_payment(payment_id, admin, note=""):
+    with transaction.atomic():
+        p = Payment.objects.select_for_update().select_related("booking").get(pk=payment_id)
+        b = _locked(p.booking_id)
+        if p.status != Payment.Status.SUBMITTED:
+            raise conflict("payment_not_pending", f"Payment is already {p.status}")
+        p.status, p.note = Payment.Status.REJECTED, note[:200]
+        p.save(update_fields=["status", "note"])
+        if p.kind == Payment.Kind.ADVANCE and b.status == Booking.Status.PAYMENT_SUBMITTED:
+            hold = datetime.now(UTC) + timedelta(minutes=B()["HOLD_MINUTES"])
+            b.status, b.hold_expires_at = Booking.Status.PENDING_PAYMENT, hold
+            b.save(update_fields=["status", "hold_expires_at", "updated_at"])
+            SlotLock.objects.filter(booking=b).update(expires_at=hold)
+        record(b, "payment_rejected", _actor(admin), {"payment": p.pk, "note": note})
+        notify.payment_rejected(b, p)
+    return p
+
+
+def cancel_booking(booking, actor_user, reason="", now=None):
+    now = now or datetime.now(UTC)
+    with transaction.atomic():
+        b = _locked(booking.pk)
+        if b.status not in ACTIVE:
+            raise conflict("not_cancellable", f"A {b.status} booking cannot be cancelled")
+        late = b.start_at - now < timedelta(hours=B()["CANCEL_CUTOFF_HOURS"])
+        is_admin = bool(actor_user and actor_user.is_staff)
+        if late and b.status == Booking.Status.CONFIRMED and not is_admin:
+            raise conflict("too_late_to_cancel", f"Confirmed bookings can be cancelled online up to "
+                           f"{B()['CANCEL_CUTOFF_HOURS']} hours before the puja. Please call {settings.PANDIT['PHONE']}.")
+        b.status, b.cancelled_at, b.cancel_reason = Booking.Status.CANCELLED, now, reason[:200]
+        b.refund_due = b.paid_amount > 0 and not late
+        b.hold_expires_at = None
+        b.save(update_fields=["status", "cancelled_at", "cancel_reason", "refund_due", "hold_expires_at", "updated_at"])
+        SlotLock.objects.filter(booking=b).delete()
+        b.payments.filter(status=Payment.Status.SUBMITTED).update(status=Payment.Status.REJECTED, note="booking cancelled")
+        record(b, "cancelled", _actor(actor_user), {"reason": reason, "refund_due": b.refund_due})
+        notify.booking_cancelled(b)
+    return b
+
+
+def complete_booking(booking, admin):
+    with transaction.atomic():
+        b = _locked(booking.pk)
+        if b.status != Booking.Status.CONFIRMED:
+            raise conflict("not_confirmed", "Only confirmed bookings can be completed")
+        b.status = Booking.Status.COMPLETED
+        b.save(update_fields=["status", "updated_at"])
+        record(b, "completed", _actor(admin))
+    return b
+
+
+def block_time(date_from, date_to, start_min, end_min, reason, admin):
+    """Admin blocks (leave, festivals, travel). Returns (blocked_units, already_taken_units)."""
+    blocked, taken = [], []
+    d = date_from
+    while d <= date_to:
+        for m in range(start_min, end_min, UNIT_MIN):
+            u = unit_key(d, m)
+            try:
+                with transaction.atomic():
+                    SlotLock.objects.create(unit=u, reason=reason[:120] or "blocked")
+                blocked.append(u)
+            except IntegrityError:
+                taken.append(u)
+        d += timedelta(days=1)
+    return blocked, taken
+
+
+def unblock_time(date_from, date_to):
+    qs = SlotLock.objects.filter(booking__isnull=True, unit__gte=f"{date_from.isoformat()}T0000",
+                                 unit__lte=f"{date_to.isoformat()}T2359")
+    n, _ = qs.delete()
+    return n
+
+
+def queue_reminders(now=None):
+    now = now or datetime.now(UTC)
+    ids = list(Booking.objects.filter(status=Booking.Status.CONFIRMED, reminder_sent_at__isnull=True,
+                                      start_at__gt=now, start_at__lte=now + timedelta(hours=24)).values_list("id", flat=True))
+    for pk in ids:
+        with transaction.atomic():
+            b = _locked(pk)
+            if b.reminder_sent_at is None and b.status == Booking.Status.CONFIRMED:
+                b.reminder_sent_at = now
+                b.save(update_fields=["reminder_sent_at"])
+                notify.reminder(b)
+    return len(ids)
+
+
+
