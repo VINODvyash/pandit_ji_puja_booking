@@ -1,0 +1,192 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { get, post } from "./api.js";
+import { btnOutline, btnPrimary, ErrorBox, fmtWhen, inputCls, rupees, StatusBadge, SvgImage } from "./ui.jsx";
+
+const ACTIVE = ["pending_payment", "payment_submitted", "confirmed"];
+const EVENT_LABEL = {
+  created: "Booking created", payment_submitted: "Payment submitted", payment_verified: "Payment verified",
+  confirmed: "Booking confirmed", payment_rejected: "Payment rejected", cancelled: "Booking cancelled",
+  expired: "Hold expired", completed: "Puja completed",
+};
+
+function Countdown({ until }) {
+  const [left, setLeft] = useState(0);
+  useEffect(() => {
+    const tick = () => setLeft(Math.max(0, Math.floor((new Date(until) - Date.now()) / 1000)));
+    tick();
+    const t = setInterval(tick, 1000);
+    return () => clearInterval(t);
+  }, [until]);
+  return <b>{String(Math.floor(left / 60)).padStart(2, "0")}:{String(left % 60).padStart(2, "0")}</b>;
+}
+
+function PaymentPanel({ booking, onPaid, notify }) {
+  const [info, setInfo] = useState(null);
+  const [utr, setUtr] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const kind = booking.status === "confirmed" ? "balance" : "advance";
+
+  useEffect(() => {
+    let live = true;
+    get(`/bookings/${booking.order_id}/payment-info`, { guestOrder: booking.order_id })
+      .then((r) => live && setInfo(r)).catch((e) => live && setErr(e.message));
+    return () => { live = false; };
+  }, [booking.order_id, booking.status]);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true); setErr("");
+    try {
+      await post(`/bookings/${booking.order_id}/payments`, { kind, utr }, { guestOrder: booking.order_id });
+      notify("Payment reference sent. Pandit Ji will verify it shortly.");
+      setUtr("");
+      onPaid();
+    } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 grid md:grid-cols-2 gap-6" data-testid="payment-panel">
+      <div>
+        <div className="font-semibold text-slate-800">Pay {kind === "advance" ? "advance" : "balance"}: {info ? rupees(info.amount) : "…"}</div>
+        {kind === "advance" && booking.hold_expires_at && (
+          <div className="text-sm text-amber-800 mt-1">Slot held for <Countdown until={booking.hold_expires_at} /> more minutes</div>
+        )}
+        {info && (
+          <>
+            <SvgImage svg={info.qr_svg} alt="UPI payment QR code" className="mt-3 w-52 h-52 rounded-xl border border-amber-200 bg-white p-2" />
+            <div className="text-sm text-slate-600 mt-2">UPI ID: <b className="text-slate-800">{info.upi_id}</b> ({info.payee})</div>
+            <a href={info.upi_link} className={`${btnOutline} mt-3 md:hidden`}>Open UPI app</a>
+          </>
+        )}
+      </div>
+      <form onSubmit={submit} className="grid gap-3 content-start">
+        <p className="text-sm text-slate-700">After paying, enter the UTR / transaction reference from your UPI app so Pandit Ji can confirm it.</p>
+        <label className="block text-sm font-medium text-slate-700">UTR / reference number
+          <input required value={utr} onChange={(e) => setUtr(e.target.value)} placeholder="12-digit UTR" minLength={8} maxLength={30} className={`${inputCls} uppercase`} data-testid="utr" />
+        </label>
+        <ErrorBox message={err} />
+        <button disabled={busy || !info} className={btnPrimary} data-testid="utr-submit">{busy ? "Sending…" : "I have paid, submit reference"}</button>
+      </form>
+    </div>
+  );
+}
+
+function Receipt({ b, meta }) {
+  const ref = useRef(null);
+  const print = () => {
+    const w = window.open("", "print");
+    if (!w || !ref.current) { window.print(); return; }
+    w.document.write(`<!doctype html><html><head><title>Receipt ${b.order_id}</title><style>body{font-family:system-ui,Segoe UI,Roboto,Arial;padding:24px}.box{border:1px solid #ddd;border-radius:12px;padding:16px}.muted{color:#475569}</style></head><body>${ref.current.innerHTML}</body></html>`);
+    w.document.close(); w.focus(); w.print();
+  };
+  const phone = b.customer.phone.replace(/\D/g, "");
+  // One encodeURIComponent over the whole text: newlines become %0A exactly once.
+  const text = [
+    "Receipt - Puja Booking", `Order ID: ${b.order_id}`, `Name: ${b.customer.name}`, `Puja: ${b.puja.name} (${b.package.name})`,
+    `When: ${fmtWhen(b.start_at)} IST`, `Paid: ${rupees(b.pricing.paid_amount)} of ${rupees(b.pricing.total)}`, "",
+    `Thank you for booking with ${meta?.pandit.name ?? "Pandit Ji"}.`,
+  ].join("\n");
+  return (
+    <div className="rounded-2xl border border-amber-200 bg-white p-5">
+      <div ref={ref}>
+        <div className="box">
+          <h3 className="text-xl font-bold text-amber-700">Receipt – Puja Booking</h3>
+          <p className="text-sm text-slate-600">Order ID: {b.order_id}</p>
+          <hr className="my-3" />
+          <div className="grid md:grid-cols-2 gap-4 text-sm">
+            <div>
+              <div className="font-semibold">Customer</div>
+              <div className="muted">{b.customer.name}</div>
+              <div className="muted">{b.customer.phone}</div>
+              <div className="muted">{[b.address.line1, b.address.line2, b.address.landmark, b.address.city, b.address.state, b.address.pincode].filter(Boolean).join(", ")}</div>
+              <a className="muted underline" href={b.address.map_url} target="_blank" rel="noreferrer">Open location in Maps</a>
+            </div>
+            <div>
+              <div className="font-semibold">Booking details</div>
+              <div className="muted">{b.puja.name}</div>
+              <div className="muted">{b.package.name}</div>
+              {b.add_ons.map((a) => <div key={a.key} className="muted">+ {a.name} ({rupees(a.price)})</div>)}
+              <div className="muted">{fmtWhen(b.start_at)} IST</div>
+              {b.festival && <div className="muted">Festival: {b.festival}</div>}
+            </div>
+          </div>
+          <hr className="my-3" />
+          <div className="text-sm grid gap-1">
+            <div className="flex justify-between"><span>Total</span><b>{rupees(b.pricing.total)}</b></div>
+            <div className="flex justify-between"><span>Paid</span><span>{rupees(b.pricing.paid_amount)}</span></div>
+            <div className="flex justify-between"><span>Balance due</span><span>{rupees(b.pricing.due_amount)}</span></div>
+          </div>
+          {b.notes && <div className="mt-3 text-sm"><div className="font-semibold">Notes</div><div className="muted">{b.notes}</div></div>}
+          <hr className="my-3" />
+          <div className="text-sm"><div className="font-semibold">Pandit Ji</div><div className="muted">{meta?.pandit.name} · {meta?.pandit.phone}</div></div>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-3 mt-4">
+        <button type="button" onClick={print} className={btnPrimary}>Print / Save PDF</button>
+        <a href={`https://wa.me/${phone}?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer" className={btnOutline}>Send receipt on WhatsApp</a>
+        <a href={b.whatsapp_link} target="_blank" rel="noreferrer" className={btnOutline}>Message Pandit Ji on WhatsApp</a>
+      </div>
+    </div>
+  );
+}
+
+export default function BookingView({ orderId, meta, notify, onClose }) {
+  const [b, setB] = useState(null);
+  const [err, setErr] = useState("");
+  const [history, setHistory] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try { setB(await get(`/bookings/${orderId}`, { guestOrder: orderId })); setErr(""); }
+    catch (e) { setErr(e.status === 404 ? "This booking is not available on this device. Login with the account used to book it." : e.message); }
+  }, [orderId]);
+
+  useEffect(() => { setB(null); setHistory(null); load(); }, [orderId, load]);
+  useEffect(() => {
+    if (!b || !["pending_payment", "payment_submitted"].includes(b.status)) return;
+    const t = setInterval(load, 10000);  // pick up verification by Pandit Ji
+    return () => clearInterval(t);
+  }, [b, load]);
+
+  const cancel = async () => {
+    if (!window.confirm("Cancel this booking?")) return;
+    setBusy(true);
+    try { setB(await post(`/bookings/${orderId}/cancel`, {}, { guestOrder: orderId })); notify("Booking cancelled."); }
+    catch (e) { notify(e.message, "error"); } finally { setBusy(false); }
+  };
+  const showHistory = async () => {
+    try { setHistory((await get(`/bookings/${orderId}/history`, { guestOrder: orderId })).events); }
+    catch (e) { notify(e.message, "error"); }
+  };
+
+  if (err) return <ErrorBox message={err} onRetry={load} />;
+  if (!b) return <div className="text-slate-500">Loading booking…</div>;
+  const needsAdvance = b.status === "pending_payment";
+  const needsBalance = b.status === "confirmed" && b.pricing.due_amount > 0 && !b.payments.some((p) => p.kind === "balance" && p.status === "submitted");
+
+  return (
+    <div className="grid gap-4" data-testid="booking-view">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-sm text-slate-500">Order ID</div>
+          <div className="text-xl font-bold text-slate-800" data-testid="order-id">{b.order_id}</div>
+        </div>
+        <div className="flex items-center gap-3"><StatusBadge status={b.status} /><button onClick={onClose} className="text-sm text-slate-500 underline">Close</button></div>
+      </div>
+      {b.status === "payment_submitted" && <div className="rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-sm p-3">Your payment reference is with Pandit Ji for verification. This page updates automatically, and you will get a WhatsApp message once confirmed.</div>}
+      {b.status === "confirmed" && <div className="rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm p-3">Your booking is confirmed for {fmtWhen(b.start_at)} IST. Balance of {rupees(b.pricing.due_amount)} is payable after the puja.</div>}
+      {(needsAdvance || needsBalance) && <PaymentPanel booking={b} onPaid={load} notify={notify} />}
+      <Receipt b={b} meta={meta} />
+      <div className="flex flex-wrap gap-3">
+        {ACTIVE.includes(b.status) && <button disabled={busy} onClick={cancel} className={btnOutline}>Cancel booking</button>}
+        <button onClick={showHistory} className={btnOutline}>Show booking history</button>
+      </div>
+      {history && (
+        <ol className="text-sm text-slate-700 border-l-2 border-amber-300 pl-4 grid gap-2" data-testid="history">
+          {history.map((e, i) => <li key={i}><b>{EVENT_LABEL[e.event] || e.event}</b> <span className="text-slate-500">· {fmtWhen(e.at.$date ?? e.at)}</span></li>)}
+        </ol>
+      )}
+    </div>
+  );
+}
