@@ -16,7 +16,7 @@ from core.errors import ApiError, bad_request, not_found
 from core.ids import safe_equal, sha256
 from core.timeutil import parse_date, to_minutes
 
-from . import captcha, notify, services
+from . import captcha, enquiry, notify, services
 from .models import Booking, Payment
 from .serializers import (
     BlockSerializer,
@@ -325,9 +325,77 @@ class AdminStatsView(APIView):
         upcoming = Booking.objects.filter(status=Booking.Status.CONFIRMED, date__gte=today).count()
         from core.models import OutboxEvent
         failed = OutboxEvent.objects.filter(status="failed").count()
-        return Response({"bookings_by_status": by_status, "collected_amount": collected,
+        from core import backup
+        last = backup.list_backups()[:1]
+        return Response({"last_backup_at": last[0]["created_at"] if last else None,
+                         "bookings_by_status": by_status, "collected_amount": collected,
                          "payments_awaiting_verification": pending, "upcoming_confirmed": upcoming,
                          "failed_background_jobs": failed})
+
+
+class EnquiryCreateView(APIView):
+    throttle_scope = "enquiry"
+
+    def post(self, request):
+        s = enquiry.EnquirySerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        d = s.validated_data
+        user = request.user if request.user and request.user.is_authenticated else None
+        if user is None and not captcha.verify(d.get("captcha_id"), d.get("captcha_answer")):
+            raise bad_request("captcha_failed", "Captcha is missing, wrong or expired. Please try again.")
+        return Response({"enquiry_id": enquiry.create(d, user)["enquiry_id"],
+                         "message": "Thank you! Pandit Ji will contact you shortly."}, status=201)
+
+
+class AdminEnquiryListView(APIView):
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        status = request.query_params.get("status")
+        if status and status not in enquiry.STATUSES:
+            raise bad_request("invalid_status", f"status must be one of {enquiry.STATUSES}")
+        rows = enquiry.list_all(status)
+        return Response({"count": len(rows), "results": rows})
+
+
+class AdminEnquiryDetailView(APIView):
+    permission_classes = [IsAdminUser]
+
+    def patch(self, request, enquiry_id):
+        s = enquiry.EnquiryUpdateSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        if not s.validated_data:
+            raise bad_request("empty_update", "Nothing to update")
+        return Response(enquiry.update(enquiry_id, dict(s.validated_data)))
+
+
+class AdminBackupListView(APIView):
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        from core import backup
+        return Response({"retention_days": settings.BACKUP["RETENTION_DAYS"], "results": backup.list_backups()})
+
+    def post(self, request):
+        from core import backup
+        meta = backup.create_backup("manual", f"admin:{request.user.pk}")
+        backup.prune_backups()
+        return Response(meta, status=201)
+
+
+class AdminBackupDownloadView(APIView):
+    """Download a snapshot (.json.gz) to keep an off-site copy. Contains personal data: admin only."""
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, backup_id):
+        from django.http import HttpResponse
+
+        from core import backup
+        if not backup.get_meta(backup_id):
+            raise not_found("Backup not found")
+        resp = HttpResponse(backup.read_blob(backup_id), content_type="application/gzip")
+        resp["Content-Disposition"] = f'attachment; filename="pooja-backup-{backup_id}.json.gz"'
+        return resp
 
 
 class AdminReindexView(APIView):

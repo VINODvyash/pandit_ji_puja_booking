@@ -5,13 +5,13 @@ import time
 from django.core.management.base import BaseCommand
 
 from bookings import services
-from core import outbox
+from core import backup, outbox
 
 log = logging.getLogger(__name__)
 
 
 class Command(BaseCommand):
-    help = "Background worker: expires unpaid holds, queues reminders and delivers outbox jobs (WhatsApp, history, search)."
+    help = "Background worker: expires holds, queues reminders, delivers outbox jobs, takes the daily backup."
 
     def add_arguments(self, parser):
         parser.add_argument("--interval", type=int, default=15)
@@ -27,6 +27,7 @@ class Command(BaseCommand):
                 services.expire_stale()
                 services.queue_reminders()
                 outbox.process(50)
+                backup.run_scheduled()
             except Exception:  # noqa: BLE001 - keep the worker alive
                 log.exception("worker cycle failed")
             if opts["once"]:

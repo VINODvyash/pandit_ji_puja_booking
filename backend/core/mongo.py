@@ -27,6 +27,11 @@ def db():
         database.festivals.create_index([("name", ASCENDING)], unique=True)
         database.booking_events.create_index([("order_id", ASCENDING), ("at", DESCENDING)])
         database.booking_events.create_index([("event_id", ASCENDING)], unique=True)
+        database.enquiries.create_index([("created_at", DESCENDING)])
+        database.enquiries.create_index([("enquiry_id", ASCENDING)], unique=True)
+        database.backup_meta.create_index([("backup_id", ASCENDING)], unique=True)
+        database.backup_meta.create_index([("kind", ASCENDING), ("created_at", DESCENDING)])
+        database.backup_chunks.create_index([("backup_id", ASCENDING), ("n", ASCENDING)])
         _indexed.add(settings.MONGODB_DB)
     return database
 

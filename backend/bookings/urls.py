@@ -22,5 +22,10 @@ urlpatterns = [
     path("admin/payments/<str:payment_id>/reject", v.AdminPaymentRejectView.as_view()),
     path("admin/blocks", v.AdminBlocksView.as_view()),
     path("admin/stats", v.AdminStatsView.as_view()),
+    path("enquiries", v.EnquiryCreateView.as_view()),
+    path("admin/enquiries", v.AdminEnquiryListView.as_view()),
+    path("admin/enquiries/<str:enquiry_id>", v.AdminEnquiryDetailView.as_view()),
+    path("admin/backups", v.AdminBackupListView.as_view()),
+    path("admin/backups/<str:backup_id>/download", v.AdminBackupDownloadView.as_view()),
     path("admin/reindex", v.AdminReindexView.as_view()),
 ]

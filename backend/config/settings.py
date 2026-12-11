@@ -127,6 +127,7 @@ REST_FRAMEWORK = {
         "search": env("RATE_SEARCH", "60/min"),
         "booking": env("RATE_BOOKING", "10/hour"),
         "payment": env("RATE_PAYMENT", "20/hour"),
+        "enquiry": env("RATE_ENQUIRY", "5/hour"),
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "EXCEPTION_HANDLER": "core.errors.exception_handler",
@@ -204,6 +205,11 @@ WHATSAPP = {
     "MAX_ATTEMPTS": env_int("WA_MAX_ATTEMPTS", 6),
     # approved Meta templates per event, e.g. {"booking_confirmed": {"name": "booking_confirmed", "lang": "en"}}
     "TEMPLATES": json.loads(env("WA_TEMPLATES", "{}")),
+}
+# Backups of ALL data (PostgreSQL + MongoDB) are stored inside MongoDB and kept for BACKUP_RETENTION_DAYS.
+BACKUP = {
+    "RETENTION_DAYS": env_int("BACKUP_RETENTION_DAYS", 30),
+    "INTERVAL_HOURS": env_int("BACKUP_INTERVAL_HOURS", 24),
 }
 # Run due outbox jobs right after each request commits, so everything works with just `runserver`.
 # The separate `run_worker` process adds retries and reminders on top.
