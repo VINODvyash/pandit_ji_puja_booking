@@ -1,0 +1,63 @@
+# One command for the whole system:  docker compose up --build
+#   Website:  http://localhost:5173      API docs: http://localhost:8000/api/docs/
+#   Back office (Django admin): http://localhost:8000/admin/
+# Data lives in named volumes, so it survives restarts. Change the passwords before using this on a server.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_DB: pooja, POSTGRES_USER: pooja, POSTGRES_PASSWORD: pooja }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U pooja -d pooja"], interval: 5s, timeout: 5s, retries: 10 }
+
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes: [mongodata:/data/db]
+    healthcheck: { test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"], interval: 5s, timeout: 5s, retries: 10 }
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes: [esdata:/usr/share/elasticsearch/data]
+    healthcheck: { test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health || exit 1"], interval: 10s, timeout: 5s, retries: 20 }
+
+  api: &api
+    build: ./backend
+    restart: unless-stopped
+    env_file: [./backend/.env.example]
+    environment: &apienv
+      DEBUG: "false"
+      SECRET_KEY: ${SECRET_KEY:-local-docker-secret-change-me-please-0123456789}
+      ALLOWED_HOSTS: "*"
+      POSTGRES_HOST: postgres
+      MONGODB_URI: mongodb://mongo:27017
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      ADMIN_PHONE: ${ADMIN_PHONE:-9000000001}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-ChangeMe#2026}
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      mongo: { condition: service_healthy }
+      elasticsearch: { condition: service_healthy }
+
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    env_file: [./backend/.env.example]
+    environment: *apienv
+    command: ["python", "manage.py", "run_worker"]
+    depends_on: { api: { condition: service_healthy } }
+
+  frontend:
+    build: { context: ./frontend, args: { VITE_API_URL: http://localhost:8000 } }
+    restart: unless-stopped
+    ports: ["5173:80"]
+    depends_on: [api]
+
+volumes: { pgdata: {}, mongodata: {}, esdata: {} }
