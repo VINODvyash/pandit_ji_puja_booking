@@ -80,7 +80,7 @@ export default function App() {
 
   const book = (p) => { setPreset({ slug: p.slug, n: Date.now() }); scrollTo("booking"); };
   const ask = (p) => { setEnqPreset({ slug: p.slug, n: Date.now() }); scrollTo("enquiry"); };
-  const festivalChip = (f) => { setPreset({ festival: f, n: Date.now() }); scrollTo("booking"); };
+  const festivalChip = (f) => { setPreset({ festival: f, n: Date.now() }); scrollTo("booking"); notify(`${f} selected. Now choose your puja, date and time.`); };
   const openBooking = (id) => { setOrderId(id); scrollTo("status"); };
   const logout = async () => {
     try { await fetch(`${API}/api/v1/auth/logout`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refresh: auth.refresh }) }); } catch { /* ignore */ }
@@ -127,10 +127,10 @@ export default function App() {
             <div className="text-sm font-medium text-slate-700 mb-2">Festival Advance Booking</div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {festivals.map((f) => (
-                <button key={f} type="button" onClick={() => festivalChip(f)} className="text-xs px-3 py-2 rounded-xl bg-amber-50 border border-amber-100 text-amber-800 hover:bg-amber-100">{f}</button>
+                <button key={f} type="button" onClick={() => festivalChip(f)} className="cursor-pointer text-sm font-medium px-3 py-2 rounded-xl bg-amber-100 border border-amber-300 text-amber-900 shadow-sm hover:bg-amber-200 hover:border-amber-400 active:scale-95 transition">{f} <span aria-hidden="true">→</span></button>
               ))}
             </div>
-            <p className="text-xs text-slate-500 mt-3">Tap a festival to start a booking for it. Festival dates need a {meta?.rules.festival_advance_percent ?? 50}% advance.</p>
+            <p className="text-xs text-slate-500 mt-3">Click a festival to start a booking for it. Festival dates need a {meta?.rules.festival_advance_percent ?? 50}% advance.</p>
           </div>
         </div>
       </section>
