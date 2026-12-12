@@ -85,7 +85,7 @@ jobs:
         with:
           context: backend
           push: ${{ github.ref == 'refs/heads/main' }}
-          tags: ghcr.io/${{ github.repository_owner }}/pandit-ji-backend:latest
+          tags: ghcr.io/vinodvyash/pandit-ji-backend:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Frontend image
@@ -93,6 +93,6 @@ jobs:
         with:
           context: frontend
           push: ${{ github.ref == 'refs/heads/main' }}
-          tags: ghcr.io/${{ github.repository_owner }}/pandit-ji-frontend:latest
+          tags: ghcr.io/vinodvyash/pandit-ji-frontend:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
