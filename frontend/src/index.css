@@ -3,3 +3,7 @@
 @tailwind utilities;
 
 html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+
+/* Tailwind resets buttons to the default arrow cursor; show a hand so they look clickable. */
+button:not(:disabled), [role="button"], select, summary { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
