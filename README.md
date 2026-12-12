@@ -15,9 +15,13 @@ Book pujas and rituals online: pick a free time slot, choose **Pandit Ji only** 
 
 ### Option 1: Docker (easiest)
 
+Install Docker Desktop, then double-click `start.bat` (Windows) or run `./start.sh` (Mac/Linux). Or run it yourself:
+
 ```bash
 docker compose up --build
 ```
+
+The first start takes a few minutes. Open the website only after the API is ready (http://localhost:8000/ready shows `ok`); the buttons need the API to respond.
 
 - Website: http://localhost:5173
 - API documentation: http://localhost:8000/api/docs/
