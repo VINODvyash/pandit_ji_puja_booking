@@ -54,6 +54,10 @@ npm run dev                     # website on http://127.0.0.1:5173
 
 Without `run_worker` everything still works: WhatsApp messages and history are processed right after each request. The worker adds retries when a service is down, 24-hour reminders and the daily backup.
 
+## Pandit Ji dashboard
+
+Log in on the website with the admin phone and password. A **Dashboard** button appears at the top. It shows payments waiting for verification (with Verify and Reject), all bookings with search, enquiries (mark new, contacted or closed), and backups (back up now, download). The Django admin at `/admin/` is still there for anything else.
+
 ## How a booking works
 
 1. The customer picks a puja, package and extras. The price and the advance (30%, or 50% for festival dates) are calculated on the server.
@@ -109,6 +113,16 @@ Health checks: `GET /health` and `GET /ready`.
 ## Security notes
 
 JWT access tokens last 15 minutes and refresh tokens are rotated and blacklisted. Logins lock for 15 minutes after 5 wrong passwords. Rate limits apply to every endpoint and are stricter on login, captcha, booking, payment and enquiry. Guest bookings are reachable only with a secret booking token. Set a long random `SECRET_KEY`, `DEBUG=false` and your real `CORS_ORIGINS` and `ALLOWED_HOSTS` before putting this on a server, and put it behind HTTPS.
+
+## Load testing (JMeter)
+
+Normal rate limits would answer a load test with `429 Too Many Requests`. For a local test, start with the override that lifts them:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.loadtest.yml up --build
+```
+
+Good endpoints to start with: `GET /api/v1/pujas`, `GET /api/v1/pujas/<slug>/slots?date=...`, `POST /api/v1/quote`, and `GET /ready`. Booking tests need a different date and time per virtual user, because a slot can be booked only once. The running site is the system under test, so keep JMeter off the same machine's CPU if you can.
 
 ## Tests and CI
 

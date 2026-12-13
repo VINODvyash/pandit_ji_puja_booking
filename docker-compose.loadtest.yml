@@ -1,0 +1,14 @@
+# Use ONLY for load testing on your own computer:
+#   docker compose -f docker-compose.yml -f docker-compose.loadtest.yml up --build
+# It lifts the rate limits so JMeter is not answered with 429. Never use it on a public server.
+services:
+  api:
+    environment:
+      RATE_ANON: "100000/min"
+      RATE_USER: "100000/min"
+      RATE_AUTH: "100000/min"
+      RATE_CAPTCHA: "100000/min"
+      RATE_SEARCH: "100000/min"
+      RATE_BOOKING: "100000/hour"
+      RATE_PAYMENT: "100000/hour"
+      RATE_ENQUIRY: "100000/hour"

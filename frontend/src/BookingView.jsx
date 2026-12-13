@@ -46,15 +46,15 @@ function PaymentPanel({ booking, onPaid, notify }) {
   };
 
   return (
-    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 grid md:grid-cols-2 gap-6" data-testid="payment-panel">
+    <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-5 grid md:grid-cols-2 gap-6" data-testid="payment-panel">
       <div>
         <div className="font-semibold text-slate-800">Pay {kind === "advance" ? "advance" : "balance"}: {info ? rupees(info.amount) : "…"}</div>
         {kind === "advance" && booking.hold_expires_at && (
-          <div className="text-sm text-amber-800 mt-1">Slot held for <Countdown until={booking.hold_expires_at} /> more minutes</div>
+          <div className="text-sm text-neutral-900 mt-1">Slot held for <Countdown until={booking.hold_expires_at} /> more minutes</div>
         )}
         {info && (
           <>
-            <SvgImage svg={info.qr_svg} alt="UPI payment QR code" className="mt-3 w-52 h-52 rounded-xl border border-amber-200 bg-white p-2" />
+            <SvgImage svg={info.qr_svg} alt="UPI payment QR code" className="mt-3 w-52 h-52 rounded-xl border border-neutral-200 bg-white p-2" />
             <div className="text-sm text-slate-600 mt-2">UPI ID: <b className="text-slate-800">{info.upi_id}</b> ({info.payee})</div>
             <a href={info.upi_link} className={`${btnOutline} mt-3 md:hidden`}>Open UPI app</a>
           </>
@@ -88,10 +88,10 @@ function Receipt({ b, meta }) {
     `Thank you for booking with ${meta?.pandit.name ?? "Pandit Ji"}.`,
   ].join("\n");
   return (
-    <div className="rounded-2xl border border-amber-200 bg-white p-5">
+    <div className="rounded-2xl border border-neutral-200 bg-white p-5">
       <div ref={ref}>
         <div className="box">
-          <h3 className="text-xl font-bold text-amber-700">Receipt – Puja Booking</h3>
+          <h3 className="text-xl font-bold text-pink-600">Receipt – Puja Booking</h3>
           <p className="text-sm text-slate-600">Order ID: {b.order_id}</p>
           <hr className="my-3" />
           <div className="grid md:grid-cols-2 gap-4 text-sm">
@@ -183,7 +183,7 @@ export default function BookingView({ orderId, meta, notify, onClose }) {
         <button onClick={showHistory} className={btnOutline}>Show booking history</button>
       </div>
       {history && (
-        <ol className="text-sm text-slate-700 border-l-2 border-amber-300 pl-4 grid gap-2" data-testid="history">
+        <ol className="text-sm text-slate-700 border-l-2 border-neutral-300 pl-4 grid gap-2" data-testid="history">
           {history.map((e, i) => <li key={i}><b>{EVENT_LABEL[e.event] || e.event}</b> <span className="text-slate-500">· {fmtWhen(e.at.$date ?? e.at)}</span></li>)}
         </ol>
       )}

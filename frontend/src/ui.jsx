@@ -2,11 +2,11 @@ import React, { useEffect, useState } from "react";
 import { get } from "./api.js";
 
 export const inputCls =
-  "mt-1 w-full rounded-xl border border-amber-200 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white";
+  "mt-1 w-full rounded-xl border border-neutral-300 bg-neutral-50 px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:bg-white";
 export const btnPrimary =
-  "inline-flex items-center justify-center rounded-xl bg-amber-600 text-white px-5 py-3 font-medium hover:bg-amber-700 focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-60 disabled:cursor-not-allowed";
+  "inline-flex items-center justify-center rounded-xl bg-ig text-white px-5 py-3 font-semibold shadow-sm hover:brightness-110 active:scale-[.98] transition focus:outline-none focus:ring-2 focus:ring-pink-500 disabled:opacity-60 disabled:cursor-not-allowed";
 export const btnOutline =
-  "inline-flex items-center justify-center rounded-xl border border-amber-300 text-amber-700 px-5 py-3 font-medium hover:bg-amber-50 disabled:opacity-60 disabled:cursor-not-allowed";
+  "inline-flex items-center justify-center rounded-xl border border-neutral-300 bg-white text-neutral-800 px-5 py-3 font-semibold hover:bg-neutral-100 active:scale-[.98] transition disabled:opacity-60 disabled:cursor-not-allowed";
 
 export const rupees = (n) => `₹ ${Number(n || 0).toLocaleString("en-IN")}`;
 
@@ -15,10 +15,10 @@ export const fmtWhen = (iso) =>
 
 export function Section({ id, title, subtitle, children }) {
   return (
-    <section id={id} className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 my-8">
+    <section id={id} className="max-w-3xl mx-auto px-4 sm:px-6 my-10 animate-rise">
       <div className="mb-6">
-        <h2 className="text-2xl md:text-3xl font-bold text-amber-700">{title}</h2>
-        {subtitle && <p className="text-sm md:text-base text-slate-600 mt-1">{subtitle}</p>}
+        <h2 className="text-2xl md:text-3xl font-extrabold text-neutral-900">{title}</h2>
+        {subtitle && <p className="text-sm md:text-base text-neutral-500 mt-1">{subtitle}</p>}
       </div>
       {children}
     </section>
