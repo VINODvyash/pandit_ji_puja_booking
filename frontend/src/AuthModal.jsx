@@ -22,9 +22,9 @@ export default function AuthModal({ onClose, onDone }) {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Account">
-      <form onSubmit={submit} className="bg-white rounded-3xl border border-amber-200 p-6 w-full max-w-sm grid gap-4">
+      <form onSubmit={submit} className="bg-white rounded-2xl border border-neutral-200 p-6 w-full max-w-sm grid gap-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-xl font-bold text-amber-700">{mode === "login" ? "Login" : "Create account"}</h3>
+          <h3 className="text-xl font-bold text-pink-600">{mode === "login" ? "Login" : "Create account"}</h3>
           <button type="button" onClick={onClose} aria-label="Close" className="text-slate-500 text-xl leading-none">×</button>
         </div>
         {mode === "register" && <Field label="Full name"><input required minLength={2} value={f.name} onChange={set("name")} className={inputCls} /></Field>}
@@ -34,7 +34,7 @@ export default function AuthModal({ onClose, onDone }) {
         </Field>
         <ErrorBox message={err} />
         <button disabled={busy} className={btnPrimary}>{busy ? "Please wait…" : mode === "login" ? "Login" : "Create account"}</button>
-        <button type="button" className="text-sm text-amber-700 hover:underline"
+        <button type="button" className="text-sm text-pink-600 hover:underline"
                 onClick={() => { setMode(mode === "login" ? "register" : "login"); setErr(""); }}>
           {mode === "login" ? "New here? Create an account" : "Already have an account? Login"}
         </button>

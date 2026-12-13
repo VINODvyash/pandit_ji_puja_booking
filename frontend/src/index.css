@@ -2,8 +2,16 @@
 @tailwind components;
 @tailwind utilities;
 
-html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+html { scroll-behavior: smooth; scroll-padding-top: 4.5rem; }
+body { background: #fafafa; color: #262626; -webkit-tap-highlight-color: transparent; }
 
 /* Tailwind resets buttons to the default arrow cursor; show a hand so they look clickable. */
 button:not(:disabled), [role="button"], select, summary { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.skeleton { position: relative; overflow: hidden; background: #ececec; }
+.skeleton::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.6), transparent); animation: shimmer 1.3s infinite; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; scroll-behavior: auto !important; } }

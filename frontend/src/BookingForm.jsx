@@ -105,7 +105,7 @@ export default function BookingForm({ pujas, festivals, meta, preset, loggedIn, 
   const freeSlots = slots.items.filter((s) => s.available);
 
   return (
-    <form onSubmit={submit} className="bg-white rounded-3xl border border-amber-200 p-5 grid md:grid-cols-2 gap-5" data-testid="booking-form">
+    <form onSubmit={submit} className="bg-white rounded-2xl border border-neutral-200 p-5 grid md:grid-cols-2 gap-5" data-testid="booking-form">
       <div className="grid gap-4 content-start">
         <Field label="Full Name"><input required minLength={2} name="name" value={f.name} onChange={set("name")} autoComplete="name" className={inputCls} /></Field>
         <Field label="Mobile Number" hint="Booking updates are sent on WhatsApp to this number">
@@ -147,13 +147,13 @@ export default function BookingForm({ pujas, festivals, meta, preset, loggedIn, 
           <fieldset className="grid gap-2" data-testid="packages">
             <legend className="text-sm font-medium text-slate-700 mb-1">Package</legend>
             {puja.packages.map((p) => (
-              <label key={p.key} className={`rounded-xl border p-3 cursor-pointer text-sm ${f.packageKey === p.key ? "border-amber-500 bg-amber-50" : "border-amber-200"}`}>
+              <label key={p.key} className={`rounded-xl border p-3 cursor-pointer text-sm ${f.packageKey === p.key ? "border-amber-500 bg-neutral-50" : "border-neutral-200"}`}>
                 <div className="flex items-center justify-between gap-3">
                   <span className="flex items-center gap-2">
                     <input type="radio" name="package" checked={f.packageKey === p.key} onChange={() => choosePackage(p.key)} />
                     <b>{p.name}</b>
                   </span>
-                  <b className="text-amber-700">{rupees(p.price)}</b>
+                  <b className="text-pink-600">{rupees(p.price)}</b>
                 </div>
                 {p.note && <div className="text-xs text-slate-500 mt-1 ml-6">{p.note}</div>}
                 {p.includes_materials && f.packageKey === p.key && (
@@ -206,7 +206,7 @@ export default function BookingForm({ pujas, festivals, meta, preset, loggedIn, 
               {slots.items.map((s) => (
                 <button key={s.time} type="button" disabled={!s.available} onClick={() => setF((x) => ({ ...x, time: s.time }))}
                         title={s.available ? `${s.time} to ${s.end_time}` : s.reason === "booked" ? "Already booked" : s.reason === "too_soon" ? "Too soon to book" : "Not available"}
-                        className={`rounded-lg border px-2 py-1.5 text-sm ${f.time === s.time ? "bg-amber-600 text-white border-amber-600" : s.available ? "border-amber-300 text-amber-800 hover:bg-amber-50" : "border-slate-200 text-slate-300 line-through cursor-not-allowed"}`}>
+                        className={`rounded-lg border px-2 py-1.5 text-sm ${f.time === s.time ? "bg-amber-600 text-white border-amber-600" : s.available ? "border-neutral-300 text-neutral-900 hover:bg-neutral-50" : "border-slate-200 text-slate-300 line-through cursor-not-allowed"}`}>
                   {s.time}
                 </button>
               ))}
@@ -218,11 +218,11 @@ export default function BookingForm({ pujas, festivals, meta, preset, loggedIn, 
         <Field label="Special Instructions"><textarea name="notes" value={f.notes} onChange={set("notes")} maxLength={500} rows={2} className={inputCls} /></Field>
 
         {quote && (
-          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm" data-testid="quote">
+          <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 text-sm" data-testid="quote">
             <div className="flex justify-between"><span>{quote.package.name}</span><span>{rupees(quote.package.price)}</span></div>
             {quote.add_ons.map((a) => <div key={a.key} className="flex justify-between text-slate-600"><span>+ {a.name}</span><span>{rupees(a.price)}</span></div>)}
-            <div className="flex justify-between font-bold border-t border-amber-200 mt-2 pt-2"><span>Total</span><span data-testid="quote-total">{rupees(quote.total)}</span></div>
-            <div className="flex justify-between text-amber-800"><span>Advance to confirm ({quote.advance_percent}%)</span><b data-testid="quote-advance">{rupees(quote.advance_amount)}</b></div>
+            <div className="flex justify-between font-bold border-t border-neutral-200 mt-2 pt-2"><span>Total</span><span data-testid="quote-total">{rupees(quote.total)}</span></div>
+            <div className="flex justify-between text-neutral-900"><span>Advance to confirm ({quote.advance_percent}%)</span><b data-testid="quote-advance">{rupees(quote.advance_amount)}</b></div>
             <div className="flex justify-between text-slate-600"><span>Balance after the puja</span><span>{rupees(quote.balance_amount)}</span></div>
           </div>
         )}

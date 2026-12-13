@@ -4,8 +4,10 @@ import AuthModal from "./AuthModal.jsx";
 import BookingForm from "./BookingForm.jsx";
 import BookingView from "./BookingView.jsx";
 import EnquiryForm from "./EnquiryForm.jsx";
+import Admin from "./Admin.jsx";
 import PujaCard from "./PujaCard.jsx";
-import { btnOutline, btnPrimary, ErrorBox, fmtWhen, rupees, Section, StatusBadge, Toast } from "./ui.jsx";
+import { FESTIVAL_EMOJI, useSet } from "./prefs.js";
+import { ErrorBox, fmtWhen, rupees, Section, StatusBadge, Toast } from "./ui.jsx";
 
 // Used only until the server answers, so the page never shows empty contact details.
 const FALLBACK_CONTACT = { name: "Pandit Ji", phone: "", whatsapp: "", address: "", email: "" };
@@ -26,6 +28,10 @@ export default function App() {
   const [myBookings, setMyBookings] = useState([]);
   const [toast, setToast] = useState(null);
   const toastTimer = useRef();
+  const [view, setView] = useState("site");
+  const [liked, toggleLike] = useSet("liked");
+  const [saved, toggleSave] = useSet("saved");
+  const [onlySaved, setOnlySaved] = useState(false);
 
   const notify = useCallback((text, kind = "ok") => {
     setToast({ text, kind });
@@ -78,84 +84,93 @@ export default function App() {
   }, []);
   useEffect(() => { refreshMine(); }, [refreshMine, user, orderId]);
 
+  const goSite = (id) => { setView("site"); scrollTo(id); };
   const book = (p) => { setPreset({ slug: p.slug, n: Date.now() }); scrollTo("booking"); };
   const ask = (p) => { setEnqPreset({ slug: p.slug, n: Date.now() }); scrollTo("enquiry"); };
   const festivalChip = (f) => { setPreset({ festival: f, n: Date.now() }); scrollTo("booking"); notify(`${f} selected. Now choose your puja, date and time.`); };
   const openBooking = (id) => { setOrderId(id); scrollTo("status"); };
   const logout = async () => {
     try { await fetch(`${API}/api/v1/auth/logout`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refresh: auth.refresh }) }); } catch { /* ignore */ }
-    auth.clear(); setUser(null); setMyBookings([]); notify("Logged out.");
+    auth.clear(); setUser(null); setMyBookings([]); setView("site"); notify("Logged out.");
   };
 
   const c = meta?.pandit ?? FALLBACK_CONTACT;
-  const nav = [["pujas", "Pujas"], ["booking", "Booking"], ["status", "My bookings"], ["enquiry", "Enquiry"], ["contact", "Contact"]];
+  const isAdmin = user?.role === "admin";
+  const shown = onlySaved ? pujas.filter((p) => saved.includes(p.slug)) : pujas;
+  const Tab = ({ onClick, label, icon, active }) => (
+    <button type="button" onClick={onClick} className={`flex flex-col items-center gap-0.5 text-[11px] ${active ? "text-neutral-900 font-semibold" : "text-neutral-500"}`}><span className="text-xl leading-none">{icon}</span>{label}</button>
+  );
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-amber-50 to-white">
-      <header className="bg-white/80 backdrop-blur border-b border-amber-100 sticky top-0 z-30">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-full bg-amber-600 flex items-center justify-center text-white font-bold">🪔</div>
-            <div>
-              <div className="text-lg font-bold text-slate-800 leading-tight">Puja &amp; Pandit Ji Services</div>
-              <div className="text-xs text-slate-500 hidden sm:block">Spiritual rituals • Trusted guidance</div>
-            </div>
+    <div className="min-h-screen pb-24 md:pb-10" id="top">
+      <header className="bg-white/90 backdrop-blur border-b border-neutral-200 sticky top-0 z-30">
+        <div className="max-w-3xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+          <button type="button" onClick={() => { setView("site"); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="flex items-center gap-2">
+            <span className="text-2xl">🪔</span>
+            <span className="text-xl font-extrabold bg-ig bg-clip-text text-transparent">Pandit Ji Pooja</span>
+          </button>
+          <div className="flex items-center gap-3 text-sm">
+            {isAdmin && <button type="button" onClick={() => setView(view === "admin" ? "site" : "admin")} className="rounded-full bg-neutral-900 text-white px-3 py-1 text-xs font-semibold" data-testid="admin-btn">{view === "admin" ? "Website" : "Dashboard"}</button>}
+            {user ? (
+              <><span className="hidden sm:inline text-neutral-600">Hi, {user.name.split(" ")[0]}</span><button onClick={logout} className="font-semibold text-pink-600">Logout</button></>
+            ) : (
+              <button onClick={() => setShowAuth(true)} className="rounded-lg bg-ig text-white px-4 py-1.5 text-sm font-semibold" data-testid="login-btn">Login</button>
+            )}
           </div>
-          <nav className="hidden md:flex items-center gap-4 text-sm">
-            {nav.map(([id, label]) => <a key={id} href={`#${id}`} className="text-slate-700 hover:text-amber-700">{label}</a>)}
-          </nav>
-          {user ? (
-            <div className="flex items-center gap-2 text-sm"><span className="hidden sm:inline text-slate-600">Hi, {user.name.split(" ")[0]}</span><button onClick={logout} className="text-amber-700 underline">Logout</button></div>
-          ) : (
-            <button onClick={() => setShowAuth(true)} className="rounded-xl border border-amber-300 text-amber-700 px-4 py-1.5 text-sm hover:bg-amber-50" data-testid="login-btn">Login</button>
-          )}
         </div>
       </header>
 
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 md:py-14">
-        <div className="grid md:grid-cols-2 gap-8 items-center">
-          <div>
-            <h1 className="text-3xl md:text-5xl font-extrabold leading-tight text-amber-800">Book Trusted Puja &amp; Rituals with {c.name}</h1>
-            <p className="mt-3 text-slate-600">Authentic Vedic rituals for your home, office and auspicious occasions. Pick a free slot, choose a package with all samagri if you like, pay the advance by UPI, and get confirmation on WhatsApp.</p>
-            <div className="mt-5 flex flex-wrap gap-3">
-              <a href="#booking" className={btnPrimary}>Book Now</a>
-              <a href="#enquiry" className={btnOutline}>Ask a Question</a>
-              {c.phone && <a href={`tel:${c.phone.replace(/\s/g, "")}`} className={btnOutline}>Call {c.phone}</a>}
-            </div>
-          </div>
-          <div className="bg-white rounded-3xl border border-amber-100 p-5 shadow-sm">
-            <div className="text-sm font-medium text-slate-700 mb-2">Festival Advance Booking</div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {festivals.map((f) => (
-                <button key={f} type="button" onClick={() => festivalChip(f)} className="cursor-pointer text-sm font-medium px-3 py-2 rounded-xl bg-amber-100 border border-amber-300 text-amber-900 shadow-sm hover:bg-amber-200 hover:border-amber-400 active:scale-95 transition">{f} <span aria-hidden="true">→</span></button>
-              ))}
-            </div>
-            <p className="text-xs text-slate-500 mt-3">Click a festival to start a booking for it. Festival dates need a {meta?.rules.festival_advance_percent ?? 50}% advance.</p>
+      {view === "admin" && isAdmin ? <Admin notify={notify} /> : (<>
+      <section className="max-w-3xl mx-auto px-4 pt-4" aria-label="Festival advance booking">
+        <div className="flex gap-4 overflow-x-auto no-scrollbar py-2" data-testid="stories">
+          {festivals.length === 0 && Array.from({ length: 6 }).map((_, i) => <div key={i} className="shrink-0 w-[72px] h-[72px] rounded-full skeleton" />)}
+          {festivals.map((f, i) => (
+            <button key={f} type="button" onClick={() => festivalChip(f)} className="shrink-0 w-[76px] flex flex-col items-center gap-1 group" style={{ animationDelay: `${i * 40}ms` }}>
+              <span className="p-[3px] rounded-full bg-ig group-active:scale-95 transition"><span className="flex w-[66px] h-[66px] items-center justify-center rounded-full bg-white border-[3px] border-white text-3xl">{FESTIVAL_EMOJI[f] || "🕉️"}</span></span>
+              <span className="text-[11px] leading-tight text-center text-neutral-700 line-clamp-2">{f}</span>
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-neutral-500 mt-1">Tap a festival to book in advance. Festival dates need a {meta?.rules.festival_advance_percent ?? 50}% advance.</p>
+      </section>
+
+      <section className="max-w-3xl mx-auto px-4 mt-6">
+        <div className="rounded-2xl bg-ig text-white p-6 shadow-sm">
+          <h1 className="text-2xl md:text-3xl font-extrabold leading-tight">Book trusted puja &amp; rituals with {c.name}</h1>
+          <p className="mt-2 text-white/90 text-sm md:text-base">Pick a free slot, choose Pandit Ji only or a full package with all samagri, pay the advance by UPI and get confirmation on WhatsApp.</p>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <a href="#booking" className="rounded-xl bg-white text-neutral-900 font-semibold px-5 py-2.5 active:scale-[.98] transition">Book now</a>
+            <a href="#enquiry" className="rounded-xl border border-white/70 font-semibold px-5 py-2.5 active:scale-[.98] transition">Ask a question</a>
+            {c.phone && <a href={`tel:${c.phone.replace(/\s/g, "")}`} className="rounded-xl border border-white/70 font-semibold px-5 py-2.5">Call {c.phone}</a>}
           </div>
         </div>
       </section>
 
-      <Section id="pujas" title="Available Pujas &amp; Rituals" subtitle="Transparent pricing. Choose Pandit Ji only, or a full package with all samagri.">
+      <Section id="pujas" title="Pujas &amp; rituals" subtitle="Transparent pricing. Heart the ones you like, then book.">
         <ErrorBox message={loadErr} onRetry={() => { loadBase(); setQuery((q) => q + ""); }} />
-        <div className="flex flex-wrap items-center gap-3 my-5">
+        <div className="flex flex-wrap items-center gap-2 my-4">
           <input type="search" placeholder="Search puja or material…" aria-label="Search pujas" value={query} onChange={(e) => setQuery(e.target.value)}
-                 className="w-full md:w-80 rounded-xl border border-amber-200 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-amber-500" data-testid="search" />
-          {[["", "All"], ["puja", "Pujas"], ["ritual", "Rituals"]].map(([k, label]) => (
-            <button key={k} type="button" onClick={() => setCategory(k)}
-                    className={`rounded-full px-4 py-1.5 text-sm border ${category === k ? "bg-amber-600 text-white border-amber-600" : "border-amber-300 text-amber-700 hover:bg-amber-50"}`}>{label}</button>
-          ))}
+                 className="w-full rounded-xl border border-neutral-300 bg-neutral-100 px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:bg-white" data-testid="search" />
+          <div className="flex gap-2 overflow-x-auto no-scrollbar">
+            {[["", "All"], ["puja", "Pujas"], ["ritual", "Rituals"]].map(([k, label]) => (
+              <button key={k} type="button" onClick={() => { setCategory(k); setOnlySaved(false); }}
+                      className={`rounded-full px-4 py-1.5 text-sm font-semibold border whitespace-nowrap ${!onlySaved && category === k ? "bg-neutral-900 text-white border-neutral-900" : "bg-white border-neutral-300"}`}>{label}</button>
+            ))}
+            <button type="button" onClick={() => setOnlySaved(!onlySaved)} className={`rounded-full px-4 py-1.5 text-sm font-semibold border whitespace-nowrap ${onlySaved ? "bg-neutral-900 text-white border-neutral-900" : "bg-white border-neutral-300"}`}>🔖 Saved ({saved.length})</button>
+          </div>
         </div>
-        {loading && <div className="text-slate-500">Loading…</div>}
-        {!loading && !loadErr && pujas.length === 0 && <div className="text-slate-600">Nothing matches “{query}”. Try another word, or <a href="#enquiry" className="underline text-amber-700">ask Pandit Ji</a>.</div>}
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {pujas.map((p) => <PujaCard key={p.slug} puja={p} onBook={book} onAsk={ask} />)}
+        {loading && <div className="space-y-6">{[0, 1].map((i) => <div key={i} className="h-96 rounded-2xl skeleton" />)}</div>}
+        {!loading && !loadErr && shown.length === 0 && <div className="text-neutral-600 text-sm">{onlySaved ? "Nothing saved yet. Tap the bookmark on a puja to keep it here." : <>Nothing matches “{query}”. Try another word, or <a href="#enquiry" className="underline text-pink-600">ask Pandit Ji</a>.</>}</div>}
+        <div className="space-y-6">
+          {!loading && shown.map((p) => <PujaCard key={p.slug} puja={p} onBook={book} onAsk={ask} contact={c}
+            liked={liked.includes(p.slug)} saved={saved.includes(p.slug)} onLike={toggleLike} onSave={toggleSave} />)}
         </div>
       </Section>
 
       <Section id="booking" title="Book a Puja" subtitle="Choose a date, pick a free slot, and pay the advance to confirm.">
         {allPujas.length > 0 && meta ? (
           <BookingForm pujas={allPujas} festivals={festivals} meta={meta} preset={preset} loggedIn={!!user} notify={notify} onCreated={openBooking} />
-        ) : <div className="text-slate-500">{loadErr ? "The booking form needs the server. Please retry above." : "Loading…"}</div>}
+        ) : <div className="text-neutral-500">{loadErr ? "The booking form needs the server. Please retry above." : "Loading…"}</div>}
       </Section>
 
       <Section id="status" title="My Bookings" subtitle="Track payment and confirmation. Bookings made on this device are listed here.">
@@ -163,7 +178,7 @@ export default function App() {
           <div className="grid gap-2 mb-5" data-testid="my-bookings">
             {myBookings.map((b) => (
               <button key={b.order_id} type="button" onClick={() => openBooking(b.order_id)}
-                      className={`text-left rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2 hover:bg-amber-50 ${orderId === b.order_id ? "border-amber-500 bg-amber-50" : "border-amber-200 bg-white"}`}>
+                      className={`text-left rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2 hover:bg-neutral-50 ${orderId === b.order_id ? "border-pink-500 bg-pink-50" : "border-neutral-200 bg-white"}`}>
                 <span><b>{b.order_id}</b> · {b.puja.name} · {fmtWhen(b.start_at)} · {rupees(b.pricing.total)}</span>
                 <StatusBadge status={b.status} />
               </button>
@@ -171,7 +186,7 @@ export default function App() {
           </div>
         )}
         {orderId ? <BookingView key={orderId} orderId={orderId} meta={meta} notify={notify} onClose={() => setOrderId(null)} />
-          : <p className="text-sm text-slate-600">{myBookings.length ? "Select a booking above to see its payment and receipt." : "No bookings yet. After you reserve a slot it will appear here."}</p>}
+          : <p className="text-sm text-neutral-600">{myBookings.length ? "Select a booking above to see its payment and receipt." : "No bookings yet. After you reserve a slot it will appear here."}</p>}
       </Section>
 
       <Section id="enquiry" title="Enquiry" subtitle="Questions about a ritual, muhurat, custom requirements or group bookings? Ask Pandit Ji.">
@@ -179,26 +194,38 @@ export default function App() {
       </Section>
 
       <Section id="contact" title="Contact" subtitle="Reach out for muhurat and custom rituals">
-        <div className="bg-white rounded-3xl border border-amber-200 p-5 grid md:grid-cols-3 gap-6">
+        <div className="bg-white rounded-2xl border border-neutral-200 p-5 grid md:grid-cols-3 gap-6">
           <div>
-            <div className="text-sm text-slate-600">Pandit Ji</div>
-            <div className="text-lg font-bold text-slate-800">{c.name}</div>
-            {c.phone && <div className="text-sm text-slate-600">Phone: <a className="hover:underline" href={`tel:${c.phone.replace(/\s/g, "")}`}>{c.phone}</a></div>}
-            {c.whatsapp && <div className="text-sm text-slate-600">WhatsApp: <a className="hover:underline" href={`https://wa.me/${c.whatsapp}`} target="_blank" rel="noreferrer">wa.me/{c.whatsapp}</a></div>}
-            {c.email && <div className="text-sm text-slate-600">Email: <a className="hover:underline" href={`mailto:${c.email}`}>{c.email}</a></div>}
-            {c.address && <div className="text-sm text-slate-600">Address: {c.address}</div>}
+            <div className="text-sm text-neutral-600">Pandit Ji</div>
+            <div className="text-lg font-bold text-neutral-800">{c.name}</div>
+            {c.phone && <div className="text-sm text-neutral-600">Phone: <a className="hover:underline" href={`tel:${c.phone.replace(/\s/g, "")}`}>{c.phone}</a></div>}
+            {c.whatsapp && <div className="text-sm text-neutral-600">WhatsApp: <a className="hover:underline" href={`https://wa.me/${c.whatsapp}`} target="_blank" rel="noreferrer">wa.me/{c.whatsapp}</a></div>}
+            {c.email && <div className="text-sm text-neutral-600">Email: <a className="hover:underline" href={`mailto:${c.email}`}>{c.email}</a></div>}
+            {c.address && <div className="text-sm text-neutral-600">Address: {c.address}</div>}
           </div>
-          <div className="md:col-span-2 rounded-2xl border border-amber-200 p-4 text-sm text-slate-700 bg-amber-50">
-            <div className="font-semibold text-amber-800">WhatsApp notifications</div>
+          <div className="md:col-span-2 rounded-2xl border border-neutral-200 p-4 text-sm text-neutral-700 bg-neutral-50">
+            <div className="font-semibold text-neutral-900">WhatsApp notifications</div>
             <p className="mt-1">Once you book or send an enquiry, Pandit Ji is notified on WhatsApp and you receive a confirmation message on the number you entered. Advance payments are verified by Pandit Ji, usually within a few hours.</p>
             {meta && <p className="mt-2">Free cancellation up to {meta.rules.cancel_cutoff_hours} hours before the puja. Bookings need at least {meta.rules.min_lead_hours} hours notice.</p>}
           </div>
         </div>
       </Section>
 
-      <footer className="border-t border-amber-100 py-8 mt-10">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-sm text-slate-500">© {new Date().getFullYear()} Puja &amp; Pandit Ji Services. All rights reserved.</div>
+      </>)}
+
+      <footer className="border-t border-neutral-200 py-8 mt-10">
+        <div className="max-w-3xl mx-auto px-4 text-center text-sm text-neutral-500">© {new Date().getFullYear()} Puja &amp; Pandit Ji Services. All rights reserved.</div>
       </footer>
+
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-neutral-200 pb-[env(safe-area-inset-bottom)]" aria-label="Main">
+        <div className="max-w-3xl mx-auto h-14 px-6 flex items-center justify-between">
+          <Tab icon="🏠" label="Home" active={view === "site"} onClick={() => { setView("site"); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+          <Tab icon="🪔" label="Pujas" onClick={() => goSite("pujas")} />
+          <button type="button" onClick={() => goSite("booking")} aria-label="Book a puja" className="-mt-6 w-14 h-14 rounded-full bg-ig text-white text-3xl shadow-lg flex items-center justify-center active:scale-95 transition">＋</button>
+          <Tab icon="📋" label="Bookings" onClick={() => goSite("status")} />
+          {user ? <Tab icon="👤" label="Logout" onClick={logout} /> : <Tab icon="👤" label="Login" onClick={() => setShowAuth(true)} />}
+        </div>
+      </nav>
 
       {showAuth && <AuthModal onClose={() => setShowAuth(false)} onDone={(u) => { setUser(u); setShowAuth(false); notify(`Welcome, ${u.name}.`); }} />}
       <Toast toast={toast} />

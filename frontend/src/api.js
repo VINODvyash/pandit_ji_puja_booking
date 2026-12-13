@@ -94,3 +94,15 @@ export async function request(method, path, body, { token, guestOrder } = {}) {
 
 export const get = (p, o) => request("GET", p, undefined, o);
 export const post = (p, b, o) => request("POST", p, b ?? {}, o);
+
+export const patch = (p, b, o) => request("PATCH", p, b ?? {}, o);
+
+// Download a protected file (needs the login header, so a plain link will not do).
+export async function download(path, filename) {
+  const res = await fetch(`${PREFIX}${path}`, { headers: { Authorization: `Bearer ${auth.access}` } });
+  if (!res.ok) throw new ApiError(`Download failed (${res.status})`, { status: res.status });
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}

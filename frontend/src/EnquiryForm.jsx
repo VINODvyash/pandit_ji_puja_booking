@@ -29,15 +29,15 @@ export default function EnquiryForm({ pujas, preset, loggedIn }) {
 
   if (done) {
     return (
-      <div className="bg-white rounded-3xl border border-emerald-200 p-6" data-testid="enquiry-done">
+      <div className="bg-white rounded-2xl border border-emerald-200 p-6" data-testid="enquiry-done">
         <h3 className="text-lg font-bold text-emerald-700">Enquiry sent</h3>
         <p className="text-sm text-slate-700 mt-1">{done.message} Your reference is <b>{done.enquiry_id}</b>.</p>
-        <button onClick={() => setDone(null)} className="mt-4 text-sm text-amber-700 underline">Send another enquiry</button>
+        <button onClick={() => setDone(null)} className="mt-4 text-sm text-pink-600 underline">Send another enquiry</button>
       </div>
     );
   }
   return (
-    <form onSubmit={submit} className="bg-white rounded-3xl border border-amber-200 p-5 grid md:grid-cols-2 gap-5" data-testid="enquiry-form">
+    <form onSubmit={submit} className="bg-white rounded-2xl border border-neutral-200 p-5 grid md:grid-cols-2 gap-5" data-testid="enquiry-form">
       <div className="grid gap-4 content-start">
         <Field label="Your name"><input required minLength={2} value={f.name} onChange={set("name")} className={inputCls} data-testid="enq-name" /></Field>
         <Field label="Mobile number"><input required value={f.phone} onChange={set("phone")} inputMode="tel" placeholder="e.g. 98765 43210" className={inputCls} data-testid="enq-phone" /></Field>
