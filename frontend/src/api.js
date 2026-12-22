@@ -1,5 +1,5 @@
 // Small API client. Tokens live in localStorage; an expired access token is refreshed once automatically.
-export const API = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+export const API = (import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000" /* "" = same domain */).replace(/\/$/, "");
 const PREFIX = `${API}/api/v1`;
 
 const store = {

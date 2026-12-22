@@ -56,11 +56,13 @@ INSTALLED_APPS = [
     "core",
     "accounts",
     "catalog",
+    "pandits",
     "bookings",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",  # serves the admin's CSS/JS when DEBUG is off
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -96,6 +98,8 @@ DATABASES = {"default": {
 }}
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 AUTH_USER_MODEL = "accounts.User"
+# locks an account after repeated wrong passwords, for both the API and /admin/
+AUTHENTICATION_BACKENDS = ["accounts.backends.LockoutBackend"]
 
 # ---- MongoDB: puja catalog (flexible documents) and booking history ----
 MONGODB_URI = env("MONGODB_URI", "mongodb://127.0.0.1:27017")
@@ -134,6 +138,8 @@ REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "UNAUTHENTICATED_USER": None,
+    # how many reverse proxies sit in front; needed to rate-limit by the real client address
+    "NUM_PROXIES": env_int("NUM_PROXIES", 0),
 }
 if DEBUG:
     REST_FRAMEWORK["DEFAULT_RENDERER_CLASSES"].append("rest_framework.renderers.BrowsableAPIRenderer")
@@ -171,6 +177,18 @@ if not DEBUG:
     X_FRAME_OPTIONS = "DENY"
     SESSION_COOKIE_SECURE = env_bool("HTTPS", False)
     CSRF_COOKIE_SECURE = env_bool("HTTPS", False)
+    if env_bool("HTTPS", False):
+        SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")  # set by the reverse proxy
+        SECURE_HSTS_SECONDS = env_int("HSTS_SECONDS", 3600)
+
+# ---- Online payments (Razorpay). Without keys the site falls back to manual UPI ----
+PAYMENTS = {
+    "KEY_ID": env("RAZORPAY_KEY_ID", ""),
+    "KEY_SECRET": env("RAZORPAY_KEY_SECRET", ""),
+    "WEBHOOK_SECRET": env("RAZORPAY_WEBHOOK_SECRET", ""),
+    "BUSINESS_NAME": env("BUSINESS_NAME", "Pandit Ji Pooja"),
+}
+PAYMENTS["MANUAL_UPI"] = env_bool("ALLOW_MANUAL_UPI", not (PAYMENTS["KEY_ID"] and PAYMENTS["KEY_SECRET"]))
 
 # ---- Business rules ----
 BOOKING = {
@@ -221,3 +239,8 @@ LOGGING = {
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": env("LOG_LEVEL", "INFO")},
 }
+
+# ---- Refuse to start a public server with placeholder or missing values ----
+if env("APP_ENV") == "production":
+    from .production_check import check
+    check(dict(os.environ), DEBUG)

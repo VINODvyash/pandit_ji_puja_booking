@@ -11,6 +11,7 @@ class OutboxEvent(models.Model):
         INDEX_PUJA = "index_puja"
         INDEX_BOOKING = "index_booking"
         WHATSAPP = "whatsapp"
+        REFUND = "refund"
 
     class Status(models.TextChoices):
         PENDING = "pending"

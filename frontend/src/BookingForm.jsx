@@ -7,7 +7,7 @@ const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); retur
 
 const EMPTY = {
   name: "", phone: "", email: "", line1: "", line2: "", landmark: "", city: "", state: "", pincode: "",
-  pujaSlug: "", packageKey: "", addOns: [], festival: "", date: "", time: "", notes: "", lat: "", lng: "",
+  pujaSlug: "", panditId: "", packageKey: "", addOns: [], festival: "", date: "", time: "", notes: "", lat: "", lng: "",
 };
 
 export default function BookingForm({ pujas, festivals, meta, preset, loggedIn, onCreated, notify }) {
@@ -19,6 +19,7 @@ export default function BookingForm({ pujas, festivals, meta, preset, loggedIn, 
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [pandits, setPandits] = useState([]);
 
   const puja = useMemo(() => pujas.find((p) => p.slug === f.pujaSlug), [pujas, f.pujaSlug]);
   const pkg = useMemo(() => puja?.packages.find((p) => p.key === f.packageKey), [puja, f.packageKey]);
@@ -29,6 +30,16 @@ export default function BookingForm({ pujas, festivals, meta, preset, loggedIn, 
     if (!preset) return;
     setF((x) => ({ ...x, ...(preset.slug ? { pujaSlug: preset.slug, packageKey: "", addOns: [], time: "" } : {}), ...(preset.festival ? { festival: preset.festival } : {}) }));
   }, [preset]);
+
+  // Pandits who perform the chosen puja.
+  useEffect(() => {
+    setPandits([]);
+    setF((x) => ({ ...x, panditId: "" }));
+    if (!puja) return;
+    let live = true;
+    get(`/pandits?puja=${puja.slug}`).then((r) => live && setPandits(r.results)).catch(() => {});
+    return () => { live = false; };
+  }, [puja?.slug]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Pick the first package when a puja is chosen.
   useEffect(() => {
@@ -50,11 +61,11 @@ export default function BookingForm({ pujas, festivals, meta, preset, loggedIn, 
     if (!puja || !f.date) return;
     setSlots({ loading: true, items: [], error: "" });
     try {
-      const r = await get(`/pujas/${puja.slug}/slots?date=${f.date}`);
+      const r = await get(`/pujas/${puja.slug}/slots?date=${f.date}${f.panditId ? `&pandit=${f.panditId}` : ""}`);
       setSlots({ loading: false, items: r.slots, error: "" });
     } catch (e) { setSlots({ loading: false, items: [], error: e.message }); }
   };
-  useEffect(() => { setF((x) => ({ ...x, time: "" })); loadSlots(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [puja?.slug, f.date]);
+  useEffect(() => { setF((x) => ({ ...x, time: "" })); loadSlots(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [puja?.slug, f.date, f.panditId]);
 
   const toggleAddOn = (key) => setF((x) => ({ ...x, addOns: x.addOns.includes(key) ? x.addOns.filter((k) => k !== key) : [...x.addOns, key] }));
   const choosePackage = (key) => {
@@ -82,6 +93,7 @@ export default function BookingForm({ pujas, festivals, meta, preset, loggedIn, 
     try {
       const body = {
         puja: puja.slug, package: f.packageKey, add_ons: f.addOns, festival: f.festival || undefined,
+        ...(f.panditId ? { pandit: Number(f.panditId) } : {}),
         date: f.date, time: f.time, notes: f.notes || undefined,
         customer: { name: f.name, phone: f.phone, email: f.email || undefined },
         address: { line1: f.line1, line2: f.line2 || undefined, landmark: f.landmark || undefined, city: f.city, state: f.state, pincode: f.pincode,
@@ -142,6 +154,19 @@ export default function BookingForm({ pujas, festivals, meta, preset, loggedIn, 
             ))}
           </select>
         </Field>
+
+        {puja && (
+          <Field label="Pandit Ji" hint={pandits.find((p) => String(p.id) === f.panditId)?.bio || "Leave as is and we will send an available expert"}>
+            <select name="panditId" value={f.panditId} onChange={set("panditId")} className={inputCls} data-testid="pandit">
+              <option value="">Any available Pandit Ji</option>
+              {pandits.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {[p.name, p.experience_years ? `${p.experience_years} yrs` : "", p.languages.join("/"), p.city].filter(Boolean).join(" · ")}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
 
         {puja && (
           <fieldset className="grid gap-2" data-testid="packages">

@@ -137,7 +137,7 @@ export default function App() {
       <section className="max-w-3xl mx-auto px-4 mt-6">
         <div className="rounded-2xl bg-ig text-white p-6 shadow-sm">
           <h1 className="text-2xl md:text-3xl font-extrabold leading-tight">Book trusted puja &amp; rituals with {c.name}</h1>
-          <p className="mt-2 text-white/90 text-sm md:text-base">Pick a free slot, choose Pandit Ji only or a full package with all samagri, pay the advance by UPI and get confirmation on WhatsApp.</p>
+          <p className="mt-2 text-white/90 text-sm md:text-base">Pick a free slot, choose Pandit Ji only or a full package with all samagri, pay the advance online and get confirmation on WhatsApp.</p>
           <div className="mt-4 flex flex-wrap gap-3">
             <a href="#booking" className="rounded-xl bg-white text-neutral-900 font-semibold px-5 py-2.5 active:scale-[.98] transition">Book now</a>
             <a href="#enquiry" className="rounded-xl border border-white/70 font-semibold px-5 py-2.5 active:scale-[.98] transition">Ask a question</a>
@@ -205,7 +205,7 @@ export default function App() {
           </div>
           <div className="md:col-span-2 rounded-2xl border border-neutral-200 p-4 text-sm text-neutral-700 bg-neutral-50">
             <div className="font-semibold text-neutral-900">WhatsApp notifications</div>
-            <p className="mt-1">Once you book or send an enquiry, Pandit Ji is notified on WhatsApp and you receive a confirmation message on the number you entered. Advance payments are verified by Pandit Ji, usually within a few hours.</p>
+            <p className="mt-1">Once you book or send an enquiry, Pandit Ji is notified on WhatsApp and you receive a confirmation message on the number you entered. {meta?.payment.online ? "Online payments confirm your booking straight away." : "Advance payments are verified by us, usually within a few hours."}</p>
             {meta && <p className="mt-2">Free cancellation up to {meta.rules.cancel_cutoff_hours} hours before the puja. Bookings need at least {meta.rules.min_lead_hours} hours notice.</p>}
           </div>
         </div>
@@ -214,7 +214,13 @@ export default function App() {
       </>)}
 
       <footer className="border-t border-neutral-200 py-8 mt-10">
-        <div className="max-w-3xl mx-auto px-4 text-center text-sm text-neutral-500">© {new Date().getFullYear()} Puja &amp; Pandit Ji Services. All rights reserved.</div>
+        <div className="max-w-3xl mx-auto px-4 text-center text-sm text-neutral-500">
+          <nav className="flex flex-wrap justify-center gap-x-4 gap-y-1 mb-2" aria-label="Policies">
+            {[["about", "About us"], ["contact", "Contact us"], ["pricing", "Pricing"], ["terms", "Terms"], ["privacy", "Privacy"], ["refunds", "Cancellation & refunds"]]
+              .map(([k, label]) => <a key={k} href={`/${k}.html`} className="hover:underline">{label}</a>)}
+          </nav>
+          © {new Date().getFullYear()} Puja &amp; Pandit Ji Services. All rights reserved.
+        </div>
       </footer>
 
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-neutral-200 pb-[env(safe-area-inset-bottom)]" aria-label="Main">

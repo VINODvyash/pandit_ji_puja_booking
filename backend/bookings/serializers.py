@@ -34,6 +34,7 @@ class QuoteSerializer(serializers.Serializer):
 
 
 class BookingCreateSerializer(QuoteSerializer):
+    pandit = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     date = serializers.DateField()
     time = serializers.RegexField(r"^([01]\d|2[0-3]):[0-5]\d$")
     customer = CustomerSerializer()
@@ -52,11 +53,30 @@ class CancelSerializer(serializers.Serializer):
     reason = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
 
 
+class AdminCancelSerializer(CancelSerializer):
+    refund = serializers.BooleanField(required=False, default=True)
+
+
+class CheckoutSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(["advance", "balance"], default="advance")
+
+
+class CheckoutVerifySerializer(serializers.Serializer):
+    razorpay_order_id = serializers.RegexField(r"^order_[A-Za-z0-9]{6,30}$")
+    razorpay_payment_id = serializers.RegexField(r"^pay_[A-Za-z0-9]{6,26}$")
+    razorpay_signature = serializers.RegexField(r"^[a-f0-9]{64}$")
+
+
+class AssignSerializer(serializers.Serializer):
+    pandit_id = serializers.IntegerField(min_value=1)
+
+
 class RejectSerializer(serializers.Serializer):
     note = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
 
 
 class BlockSerializer(serializers.Serializer):
+    pandit_id = serializers.IntegerField(min_value=1, required=False, allow_null=True, default=None)
     date_from = serializers.DateField()
     date_to = serializers.DateField()
     start_time = serializers.RegexField(r"^([01]\d|2[0-3]):[0-5]\d$", default="00:00")

@@ -1,6 +1,6 @@
 # Pandit Ji Puja Booking
 
-Book pujas and rituals online: pick a free time slot, choose **Pandit Ji only** or a **full package with all samagri** (flowers, chandan, cotton cloth and so on), pay the advance by UPI, and get confirmation on WhatsApp. Customers can also send enquiries. Everything is stored in databases and backed up automatically for 30 days.
+Book pujas and rituals online: choose a Pandit Ji by expertise (or take any available one), pick a free time slot, choose **Pandit Ji only** or a **full package with all samagri** (flowers, chandan, cotton cloth and so on), pay online through Razorpay (UPI, cards, netbanking), and get confirmation on WhatsApp. Customers can also send enquiries. Everything is stored in databases and backed up automatically for 30 days.
 
 | Part | Technology |
 | --- | --- |
@@ -54,26 +54,56 @@ npm run dev                     # website on http://127.0.0.1:5173
 
 Without `run_worker` everything still works: WhatsApp messages and history are processed right after each request. The worker adds retries when a service is down, 24-hour reminders and the daily backup.
 
-## Pandit Ji dashboard
+## Dashboard
 
-Log in on the website with the admin phone and password. A **Dashboard** button appears at the top. It shows payments waiting for verification (with Verify and Reject), all bookings with search, enquiries (mark new, contacted or closed), and backups (back up now, download). The Django admin at `/admin/` is still there for anything else.
+Log in on the website with the admin phone and password. A **Dashboard** button appears at the top. It shows manual payments waiting for verification, all bookings with search (change Pandit, cancel and refund), Pandits and their expertise, enquiries (mark new, contacted or closed), and backups (back up now, download). The Django admin at `/admin/` is still there for anything else.
 
 ## How a booking works
 
-1. The customer picks a puja, package and extras. The price and the advance (30%, or 50% for festival dates) are calculated on the server.
-2. They choose a date and a free slot. Each booking blocks the puja time plus a 30-minute travel buffer.
-3. The slot is held for 30 minutes. They pay by UPI (QR code or UPI link) and enter the UTR reference.
-4. Pandit Ji sees the payment (admin API or `/admin/`), checks the bank app and verifies it. The booking becomes **confirmed** and both sides get a WhatsApp message.
-5. The balance can be paid after the puja the same way. Bookings can be cancelled online until 24 hours before.
+1. The customer picks a puja, package, extras and optionally a Pandit Ji. Price and advance (30%, or 50% for festival dates) are calculated on the server.
+2. They choose a date and free slot. Each booking blocks that Pandit for the puja plus a 30-minute travel buffer. "Any available" goes to the least busy expert.
+3. The slot is held for 30 minutes while they pay. With Razorpay the booking is **confirmed automatically**, and the customer, the Pandit and you get a WhatsApp message.
+4. The balance can be paid online after the puja.
+5. Cancellations are allowed until 24 hours before, with an automatic full refund. When you cancel from the dashboard the customer is refunded even at short notice.
 
-Guests do not need an account (they use a captcha). An account is optional and lets customers see bookings on any device.
+Without Razorpay keys the site falls back to manual UPI: the customer enters the UTR number and you verify it in the dashboard.
+
+## Online payments (Razorpay)
+
+1. Create an account at razorpay.com and copy the **test** API keys into `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`.
+2. Dashboard > Webhooks: add `https://YOUR-DOMAIN/api/v1/payments/razorpay/webhook`, set a secret (`RAZORPAY_WEBHOOK_SECRET`) and select `payment.authorized`, `payment.captured`, `order.paid`, `refund.processed`, `refund.failed`.
+3. Make a test booking, pay, cancel it, and check the payment and refund in the Razorpay dashboard.
+4. Complete account activation (KYC), then switch to live keys and add a live webhook.
+
+A payment is recorded only when Razorpay confirms it. If the browser closes or a webhook is lost, the worker asks Razorpay and finishes the booking, so **the worker must be running**. A payment that arrives after the slot has gone to someone else is refunded automatically. Refunds that fail appear in the dashboard with a Retry button.
+
+The code is tested against a stand-in for Razorpay, not the real service. Do step 3 before taking real money.
+
+## Go live on a server
+
+You need a Linux server (2 GB RAM is enough) with Docker, and a domain whose DNS points to it.
+
+```bash
+cp .env.prod.example .env.prod      # fill in every value
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+```
+
+HTTPS certificates are automatic, databases are not exposed to the internet, and the API refuses to start while a required value is missing or still an example. Elasticsearch is left out to save memory; search uses the database.
+
+Before the first customer:
+
+- Edit the six policy pages in `frontend/public/` and replace every `[bracketed]` value. Have someone qualified check the terms, privacy and refund wording.
+- Review every price, duration and package (`backend/catalog/seed_data.py`, or the admin API).
+- In the dashboard, open **Pandits** and add your Pandits with their expertise. Edit or deactivate the first one, created from `PANDIT_NAME`.
+- Set up WhatsApp (below), otherwise messages are only written to the server log.
+- Copy backups off the server regularly.
 
 ## WhatsApp notifications
 
 Messages go through an outbox, so a failed send is retried with backoff and never blocks a booking. Set `WHATSAPP_PROVIDER` in `backend/.env`:
 
 - `console` (default): messages are printed in the server log. Use this to try everything locally.
-- `meta`: WhatsApp Cloud API. Set `META_PHONE_NUMBER_ID` and `META_ACCESS_TOKEN`. WhatsApp only allows free text to people who messaged you in the last 24 hours, so for real customers create approved templates and map them in `WA_TEMPLATES`, for example `{"booking_confirmed":{"name":"booking_confirmed","lang":"en"}}`. Template body variables are `[customer name, order id, puja, date and time]`.
+- `meta`: WhatsApp Cloud API. Set `META_PHONE_NUMBER_ID` and `META_ACCESS_TOKEN`. WhatsApp only allows free text to people who messaged you in the last 24 hours, so for real customers create approved templates and map them in `WA_TEMPLATES`, for example `{"booking_confirmed":{"name":"booking_confirmed","lang":"en"}}`. Pandits receive `job_confirmed` and `job_removed` (variables: order id, puja, time); `pandit_changed`, `late_payment`, `check_manual_payment` and `refund_failed` also need templates. Customer template body variables are `[customer name, order id, puja, date and time]`.
 - `twilio`: set the `TWILIO_*` variables.
 
 This path has been tested with the console provider and mocked HTTP only; it has not been run against a live WhatsApp account.
@@ -98,6 +128,8 @@ Interactive docs: `/api/docs/`. Prefix `/api/v1`.
 | --- | --- |
 | Catalog | `GET /pujas?q=&category=` · `GET /pujas/<slug>` · `GET /festivals` · `GET /meta` |
 | Availability | `GET /pujas/<slug>/slots?date=YYYY-MM-DD` · `GET /pujas/<slug>/calendar?month=YYYY-MM` |
+| Pandits | `GET /pandits?puja=<slug>` · admin: `GET/POST /admin/pandits`, `PATCH /admin/pandits/<id>` |
+| Payments | `POST /bookings/<id>/checkout` · `/checkout/verify` · `POST /payments/razorpay/webhook` · admin: `/admin/payments/<id>/refund`, `/admin/bookings/<id>/assign` |
 | Booking | `POST /quote` · `GET /captcha` · `POST /bookings` · `GET /bookings/<id>` · `GET /bookings/<id>/payment-info` · `POST /bookings/<id>/payments` · `POST /bookings/<id>/cancel` · `GET /bookings/<id>/history` · `GET /me/bookings` |
 | Enquiry | `POST /enquiries` |
 | Auth | `POST /auth/register` · `/auth/login` · `/auth/refresh` · `/auth/logout` · `GET /auth/me` |
@@ -127,11 +159,11 @@ Good endpoints to start with: `GET /api/v1/pujas`, `GET /api/v1/pujas/<slug>/slo
 ## Tests and CI
 
 ```bash
-cd backend && pytest        # 59 tests; 3 more run when TEST_ELASTICSEARCH_URL points at Elasticsearch
+cd backend && pytest        # 84 tests; 3 more run when TEST_ELASTICSEARCH_URL points at Elasticsearch
 ```
 
 GitHub Actions runs lint, migration check, the tests against real PostgreSQL, MongoDB and Elasticsearch, a bootstrap and backup run, the frontend build, and the Docker image builds. Images are pushed to GitHub Container Registry on `main`.
 
 ## Not included yet
 
-Online payment gateway (payments are verified by hand from UPI), customer reschedule, an admin screen in the website (use `/admin/` or the API), and email notifications.
+A login for Pandits (they get jobs on WhatsApp), different prices per Pandit, payouts to Pandits, ratings, customer reschedule, marking leave from the website (use `POST /api/v1/admin/blocks`), and email notifications.

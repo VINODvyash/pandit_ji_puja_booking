@@ -1,4 +1,5 @@
 import io
+import json
 from datetime import UTC, datetime
 
 import qrcode
@@ -15,13 +16,18 @@ from core import mongo, outbox, search
 from core.errors import ApiError, bad_request, not_found
 from core.ids import safe_equal, sha256
 from core.timeutil import parse_date, to_minutes
+from pandits.models import Pandit
 
-from . import captcha, enquiry, notify, services
+from . import captcha, enquiry, gateway, notify, payments, services
 from .models import Booking, Payment
 from .serializers import (
+    AdminCancelSerializer,
+    AssignSerializer,
     BlockSerializer,
     BookingCreateSerializer,
     CancelSerializer,
+    CheckoutSerializer,
+    CheckoutVerifySerializer,
     PaymentSubmitSerializer,
     QuoteSerializer,
     RejectSerializer,
@@ -31,7 +37,18 @@ from .serializers import (
 # ------------------------------------------------------------------ serialisation
 def payment_json(p):
     return {"id": p.pk, "kind": p.kind, "amount": p.amount, "utr": p.utr, "status": p.status, "note": p.note,
-            "submitted_at": p.submitted_at, "verified_at": p.verified_at}
+            "submitted_at": p.submitted_at, "verified_at": p.verified_at, "method": p.method,
+            "refund_status": p.refund_status}
+
+
+def _pandit_json(b, admin):
+    if not b.pandit_id:
+        return None
+    out = {"id": b.pandit_id, "name": b.pandit.name}
+    # the customer gets the Pandit's number only once the advance is paid
+    if admin or b.status in (Booking.Status.CONFIRMED, Booking.Status.COMPLETED):
+        out["phone"] = b.pandit.phone
+    return out
 
 
 def booking_json(b, admin=False):
@@ -43,6 +60,7 @@ def booking_json(b, admin=False):
         "add_ons": b.add_ons, "festival": b.festival, "notes": b.notes,
         "date": b.date.isoformat(), "time": b.time, "start_at": b.start_at, "end_at": b.end_at,
         "duration_min": b.duration_min,
+        "pandit": _pandit_json(b, admin),
         "customer": {"name": b.customer_name, "phone": b.customer_phone, "email": b.customer_email},
         "address": {"line1": b.address_line1, "line2": b.address_line2, "landmark": b.landmark, "city": b.city,
                     "state": b.state, "pincode": b.pincode,
@@ -81,7 +99,9 @@ class MetaView(APIView):
         return Response({
             "pandit": {"name": p["NAME"], "phone": p["PHONE"], "whatsapp": p["WHATSAPP"], "address": p["ADDRESS"],
                        "email": p["EMAIL"]},
-            "payment": {"upi_id": p["UPI_ID"], "upi_name": p["UPI_NAME"]},
+            "payment": {"online": gateway.enabled(), "manual_upi": settings.PAYMENTS["MANUAL_UPI"],
+                        "upi_id": p["UPI_ID"] if settings.PAYMENTS["MANUAL_UPI"] else "",
+                        "upi_name": p["UPI_NAME"] if settings.PAYMENTS["MANUAL_UPI"] else ""},
             "rules": {"advance_percent": c["ADVANCE_PERCENT"], "festival_advance_percent": c["FESTIVAL_ADVANCE_PERCENT"],
                       "hold_minutes": c["HOLD_MINUTES"], "min_lead_hours": c["MIN_LEAD_HOURS"],
                       "max_advance_days": c["MAX_ADVANCE_DAYS"], "cancel_cutoff_hours": c["CANCEL_CUTOFF_HOURS"],
@@ -97,6 +117,25 @@ class CaptchaView(APIView):
         return Response({"captcha_id": cid, "svg": svg, "expires_in": 600})
 
 
+def _pandit_param(request, name="pandit"):
+    raw = request.query_params.get(name, "")
+    if not raw:
+        return None
+    if not raw.isdigit() or len(raw) > 9:
+        raise bad_request("invalid_pandit", "Unknown Pandit")
+    return int(raw)
+
+
+def _require_manual_upi():
+    if not settings.PAYMENTS["MANUAL_UPI"]:
+        raise ApiError(409, "manual_payment_disabled", "Please use online payment")
+
+
+def _require_gateway():
+    if not gateway.enabled():
+        raise ApiError(409, "online_payment_disabled", "Online payment is not set up")
+
+
 def _puja_or_404(slug):
     puja = store.get_puja(slug) if valid_slug(slug) else None
     if not puja:
@@ -110,7 +149,7 @@ class SlotsView(APIView):
         d = parse_date(request.query_params.get("date", ""))
         if not d:
             raise bad_request("invalid_date", "date must be YYYY-MM-DD")
-        slots = services.slots_for_date(puja, d)
+        slots = services.slots_for_date(puja, d, pandit_id=_pandit_param(request))
         return Response({"puja": slug, "date": d.isoformat(), "duration_min": puja["duration_min"],
                          "available_count": sum(s["available"] for s in slots), "slots": slots})
 
@@ -122,7 +161,8 @@ class CalendarView(APIView):
         d = parse_date(m + "-01") if len(m) == 7 else None
         if not d:
             raise bad_request("invalid_month", "month must be YYYY-MM")
-        return Response({"puja": slug, "month": m, "days": services.calendar_for_month(puja, d.year, d.month)})
+        return Response({"puja": slug, "month": m, "days": services.calendar_for_month(puja, d.year, d.month,
+                                                                          pandit_id=_pandit_param(request))})
 
 
 class QuoteView(APIView):
@@ -159,6 +199,7 @@ class BookingDetailView(APIView):
 
 class PaymentInfoView(APIView):
     def get(self, request, order_id):
+        _require_manual_upi()
         b = get_booking_for(request, order_id)
         if b.status == Booking.Status.CONFIRMED and b.total - b.paid_amount > 0:
             kind, amount = "balance", b.total - b.paid_amount
@@ -181,6 +222,7 @@ class PaymentSubmitView(APIView):
     throttle_scope = "payment"
 
     def post(self, request, order_id):
+        _require_manual_upi()
         b = get_booking_for(request, order_id)
         s = PaymentSubmitSerializer(data=request.data)
         s.is_valid(raise_exception=True)
@@ -190,13 +232,64 @@ class PaymentSubmitView(APIView):
         return Response(booking_json(b), status=201)
 
 
+class CheckoutView(APIView):
+    """Open a Razorpay order; the browser passes the result to Razorpay Checkout."""
+    throttle_scope = "payment"
+
+    def post(self, request, order_id):
+        _require_gateway()
+        b = get_booking_for(request, order_id)
+        s = CheckoutSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        go, seconds_left = payments.start_checkout(b, s.validated_data["kind"])
+        return Response({
+            "key_id": settings.PAYMENTS["KEY_ID"], "razorpay_order_id": go.order_ref, "amount": go.amount * 100,
+            "currency": "INR", "name": settings.PAYMENTS["BUSINESS_NAME"], "description": f"{b.puja_name} ({go.kind})",
+            "prefill": {"name": b.customer_name, "contact": b.customer_phone, "email": b.customer_email},
+            "timeout_seconds": seconds_left})
+
+
+class CheckoutVerifyView(APIView):
+    throttle_scope = "payment"
+
+    def post(self, request, order_id):
+        _require_gateway()
+        b = get_booking_for(request, order_id)
+        s = CheckoutVerifySerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        d = s.validated_data
+        done = payments.confirm_checkout(b, d["razorpay_order_id"], d["razorpay_payment_id"], d["razorpay_signature"])
+        b.refresh_from_db()
+        return Response(booking_json(b), status=200 if done else 202)
+
+
+class RazorpayWebhookView(APIView):
+    """Server-to-server notifications from Razorpay, trusted only when the signature over the raw body matches."""
+    authentication_classes = []
+    throttle_classes = []
+
+    def post(self, request):
+        raw = request.body
+        if not gateway.valid_webhook_signature(raw, request.headers.get("X-Razorpay-Signature", "")):
+            raise bad_request("invalid_signature", "Bad signature")
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            raise bad_request("invalid_body", "Body is not JSON") from None
+        payments.handle_webhook(event)
+        return Response({"status": "ok"})
+
+
 class BookingCancelView(APIView):
     def post(self, request, order_id):
         b = get_booking_for(request, order_id)
-        s = CancelSerializer(data=request.data)
-        s.is_valid(raise_exception=True)
         user = request.user if request.user and request.user.is_authenticated else None
-        return Response(booking_json(services.cancel_booking(b, user, s.validated_data["reason"])))
+        cls = AdminCancelSerializer if user and user.is_staff else CancelSerializer
+        s = cls(data=request.data)
+        s.is_valid(raise_exception=True)
+        d = s.validated_data
+        b = services.cancel_booking(b, user, d["reason"], refund=d.get("refund", True))
+        return Response(booking_json(b))
 
 
 class BookingHistoryView(APIView):
@@ -211,7 +304,7 @@ class MyBookingsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        qs = Booking.objects.filter(user=request.user).prefetch_related("payments")
+        qs = Booking.objects.filter(user=request.user).select_related("pandit").prefetch_related("payments")
         return Response({"results": [booking_json(b) for b in qs[:100]]})
 
 
@@ -220,7 +313,7 @@ class AdminBookingListView(APIView):
     permission_classes = [IsAdminUser]
 
     def get(self, request):
-        qs = Booking.objects.all().prefetch_related("payments")
+        qs = Booking.objects.all().select_related("pandit").prefetch_related("payments")
         p = request.query_params
         if p.get("status"):
             qs = qs.filter(status=p["status"])
@@ -269,6 +362,29 @@ class AdminCompleteView(APIView):
         return Response(booking_json(services.complete_booking(b, request.user), admin=True))
 
 
+class AdminAssignView(APIView):
+    permission_classes = [IsAdminUser]
+
+    def post(self, request, order_id):
+        b = Booking.objects.filter(order_id=order_id).first()
+        if not b:
+            raise not_found("Booking not found")
+        s = AssignSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        b = services.assign_pandit(b, s.validated_data["pandit_id"], request.user)
+        return Response(booking_json(b, admin=True))
+
+
+class AdminPaymentRefundView(APIView):
+    """Refund (or retry a refund) for a cancelled booking; for manual UPI, marks the refund as sent."""
+    permission_classes = [IsAdminUser]
+
+    def post(self, request, payment_id):
+        p = _payment_or_404(payment_id)
+        payments.admin_refund(p.pk)
+        return Response(booking_json(Booking.objects.get(pk=p.booking_id), admin=True))
+
+
 def _payment_or_404(pk):
     try:
         return Payment.objects.get(pk=int(pk))
@@ -304,14 +420,17 @@ class AdminBlocksView(APIView):
         s.is_valid(raise_exception=True)
         d = s.validated_data
         end = 24 * 60 if d["end_time"] == "24:00" else to_minutes(d["end_time"])
-        blocked, taken = services.block_time(d["date_from"], d["date_to"], to_minutes(d["start_time"]), end, d["reason"], request.user)
+        if d["pandit_id"] and not Pandit.objects.filter(pk=d["pandit_id"]).exists():
+            raise not_found("Pandit not found")
+        blocked, taken = services.block_time(d["date_from"], d["date_to"], to_minutes(d["start_time"]), end, d["reason"],
+                                             request.user, d["pandit_id"])
         return Response({"blocked_units": len(blocked), "already_taken_units": taken}, status=201)
 
     def delete(self, request):
         a, b = parse_date(request.query_params.get("date_from", "")), parse_date(request.query_params.get("date_to", ""))
         if not a or not b:
             raise bad_request("invalid_date", "date_from and date_to are required (YYYY-MM-DD)")
-        return Response({"removed_units": services.unblock_time(a, b)})
+        return Response({"removed_units": services.unblock_time(a, b, _pandit_param(request, "pandit_id"))})
 
 
 class AdminStatsView(APIView):
@@ -319,16 +438,21 @@ class AdminStatsView(APIView):
 
     def get(self, request):
         by_status = dict(Booking.objects.values_list("status").annotate(n=Count("id")))
-        collected = Payment.objects.filter(status=Payment.Status.VERIFIED).aggregate(s=Sum("amount"))["s"] or 0
+        returned = [Payment.Refund.PENDING, Payment.Refund.PROCESSING, Payment.Refund.PROCESSED]
+        collected = (Payment.objects.filter(status=Payment.Status.VERIFIED).exclude(refund_status__in=returned)
+                     .aggregate(s=Sum("amount"))["s"] or 0)
+        from core.models import OutboxEvent
+        refunds_open = Payment.objects.filter(refund_status__in=[Payment.Refund.FAILED, Payment.Refund.MANUAL]).count()
+        refunds_open += OutboxEvent.objects.filter(kind="refund", status="failed").count()
         pending = Payment.objects.filter(status=Payment.Status.SUBMITTED).count()
         today = datetime.now(UTC).date()
         upcoming = Booking.objects.filter(status=Booking.Status.CONFIRMED, date__gte=today).count()
-        from core.models import OutboxEvent
         failed = OutboxEvent.objects.filter(status="failed").count()
         from core import backup
         last = backup.list_backups()[:1]
         return Response({"last_backup_at": last[0]["created_at"] if last else None,
                          "bookings_by_status": by_status, "collected_amount": collected,
+                         "refunds_needing_attention": refunds_open,
                          "payments_awaiting_verification": pending, "upcoming_confirmed": upcoming,
                          "failed_background_jobs": failed})
 

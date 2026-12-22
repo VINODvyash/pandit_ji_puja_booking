@@ -10,3 +10,4 @@ psycopg-binary==3.3.10
 pymongo==4.20.2
 qrcode==8.2
 requests==2.34.2
+whitenoise==6.9.0

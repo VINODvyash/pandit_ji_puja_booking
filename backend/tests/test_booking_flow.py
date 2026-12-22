@@ -268,7 +268,9 @@ def test_cancel_confirmed_refund_and_late_cutoff(api, admin_api):
     late = api.post(f"/api/v1/bookings/{oid2}/cancel", {}, format="json", **t2)
     assert late.status_code == 409 and late.data["error"]["code"] == "too_late_to_cancel"
     forced = admin_api.post(f"/api/v1/bookings/{oid2}/cancel", {"reason": "pandit unwell"}, format="json")
-    assert forced.status_code == 200 and forced.data["refund_due"] is False
+    # the business is cancelling, so the advance goes back even at short notice (manual UPI: owner sends it)
+    assert forced.status_code == 200 and forced.data["refund_due"] is True
+    assert forced.data["payments"][0]["refund_status"] == "manual"
 
 
 # ---------------------------------------------------------------- history and notifications
