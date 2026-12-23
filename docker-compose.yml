@@ -55,6 +55,7 @@ services:
     env_file: [./backend/.env.example]
     environment: *apienv
     command: ["python", "manage.py", "run_worker"]
+    healthcheck: { disable: true }   # the worker serves no web page, so the API health check does not apply
     depends_on: { api: { condition: service_healthy } }
 
   frontend:
