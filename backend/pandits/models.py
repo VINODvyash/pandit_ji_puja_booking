@@ -28,6 +28,17 @@ class Pandit(models.Model):
         return self.name
 
 
+class Leave(models.Model):
+    """A whole day off. Kept apart from slot locks so that moving or cancelling a booking never erases it."""
+    pandit = models.ForeignKey(Pandit, on_delete=models.CASCADE, related_name="leave_days")
+    date = models.DateField()
+    reason = models.CharField(max_length=80, blank=True)
+
+    class Meta:
+        ordering = ["date"]
+        constraints = [models.UniqueConstraint(fields=["pandit", "date"], name="one_leave_per_day")]
+
+
 class Payout(models.Model):
     """Money that settles what the business owes a Pandit. Negative amounts are corrections."""
 

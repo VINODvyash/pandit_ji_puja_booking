@@ -13,7 +13,7 @@ from core import outbox
 from core.errors import bad_request, conflict, not_found
 from core.ids import new_order_id, new_token, sha256
 from core.timeutil import UNIT_MIN, days_in_month, from_minutes, ist_to_utc, to_minutes, today_ist, unit_key
-from pandits.models import Pandit
+from pandits.models import Leave, Pandit
 from pandits.views import eligible
 
 from . import notify
@@ -47,13 +47,17 @@ def _work_range():
     return to_minutes(B()["WORK_START"]), to_minutes(B()["WORK_END"])
 
 
-def _taken(d_from, d_to, now):
+def _taken(d_from, d_to, now, ignore_booking=None):
     """{pandit_id: {units}} for live locks. Key None holds blocks that apply to every Pandit."""
     qs = SlotLock.objects.filter(unit__gte=f"{d_from.isoformat()}T0000", unit__lte=f"{d_to.isoformat()}T2359")
     qs = qs.filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+    if ignore_booking:
+        qs = qs.exclude(booking_id=ignore_booking)
     taken = {}
     for pandit_id, unit in qs.values_list("pandit_id", "unit"):
         taken.setdefault(pandit_id, set()).add(unit)
+    for pandit_id, day in Leave.objects.filter(date__range=(d_from, d_to)).values_list("pandit_id", "date"):
+        taken.setdefault(pandit_id, set()).update(unit_key(day, m) for m in range(0, 24 * 60, UNIT_MIN))
     return taken
 
 
@@ -87,12 +91,12 @@ def _slot_state(d, start_min, duration, pandit_ids, taken, now):
     return True, None
 
 
-def slots_for_date(puja, d, now=None, pandit_id=None):
+def slots_for_date(puja, d, now=None, pandit_id=None, ignore_booking=None):
     now = now or datetime.now(UTC)
     expire_stale(now)
     ws, we = _work_range()
     ids = candidates(puja["slug"], pandit_id)
-    taken = _taken(d, d, now)
+    taken = _taken(d, d, now, ignore_booking)
     out = []
     for m in range(ws, we, UNIT_MIN):
         if m + puja["duration_min"] > we:
@@ -186,6 +190,8 @@ def expire_stale(now=None):
 
 def lock_units(b, pandit_id, units, expires_at):
     """Claim a Pandit's time. False if any unit is already taken; nothing is claimed in that case."""
+    if Leave.objects.filter(pandit_id=pandit_id, date__in={u[:10] for u in units}).exists():
+        return False
     try:
         with transaction.atomic():  # savepoint: a clash must not poison the outer transaction
             SlotLock.objects.bulk_create(
@@ -494,9 +500,8 @@ def add_review(booking, rating, comment):
     return b
 
 
-def unblock_time(date_from, date_to, pandit_id=None, reason_prefix=""):
-    qs = SlotLock.objects.filter(booking__isnull=True,
-                                 reason__startswith=reason_prefix, pandit_id=pandit_id,
+def unblock_time(date_from, date_to, pandit_id=None):
+    qs = SlotLock.objects.filter(booking__isnull=True, pandit_id=pandit_id,
                                  unit__gte=f"{date_from.isoformat()}T0000",
                                  unit__lte=f"{date_to.isoformat()}T2359")
     n, _ = qs.delete()

@@ -80,7 +80,7 @@ function Pandits({ pandits, pujas, onChanged, notify }) {
   const reset = () => { setEditing(null); setF(NEW_PANDIT); };
   const save = async (e) => {
     e.preventDefault();
-    const { id, has_login, ...rest } = f;
+    const { id, has_login, leave, ...rest } = f;
     const body = { ...rest, experience_years: Number(f.experience_years) || 0, share_percent: Number(f.share_percent) || 0, languages: f.languages.split(",").map((s) => s.trim()).filter(Boolean) };
     try {
       if (editing) await patch(`/admin/pandits/${editing}`, body); else await post("/admin/pandits", body);
@@ -90,20 +90,29 @@ function Pandits({ pandits, pujas, onChanged, notify }) {
   const setActive = async (p) => { try { await patch(`/admin/pandits/${p.id}`, { active: !p.active }); onChanged(); } catch (e) { notify(e.message, "error"); } };
   const input = "rounded-xl border border-neutral-300 px-3 py-2";
   const [money, setMoney] = useState(null);
+  const [paying, setPaying] = useState(false);
   const setLogin = async (p) => {
     const password = window.prompt(`New password for ${p.name} (he logs in with ${p.phone}):`);
     if (!password) return;
-    try { await post(`/admin/pandits/${p.id}/login`, { password }); notify("Login saved. Tell him the password."); onChanged(); }
-    catch (e) { notify(e.message, "error"); }
+    const send = (replace) => post(`/admin/pandits/${p.id}/login`, { password, replace });
+    try {
+      try { await send(false); } catch (e) {
+        if (e.code !== "account_exists" || !window.confirm(`${e.message} Give this account to ${p.name}? Its old password will stop working.`)) throw e;
+        await send(true);
+      }
+      notify("Login saved. Tell him the password."); onChanged();
+    } catch (e) { notify(e.message, "error"); }
   };
   const showMoney = async (p) => { try { setMoney({ id: p.id, ...(await get(`/admin/pandits/${p.id}/payouts`)) }); } catch (e) { notify(e.message, "error"); } };
   const pay = async (e) => {
     e.preventDefault();
-    const d = new FormData(e.target);
+    const form = e.target;
+    const d = new FormData(form);
+    setPaying(true);
     try {
       setMoney({ id: money.id, ...(await post(`/admin/pandits/${money.id}/payouts`, { amount: Number(d.get("amount")), method: d.get("method"), reference: d.get("reference") })) });
-      e.target.reset(); notify("Recorded.");
-    } catch (ex) { notify(ex.message, "error"); }
+      form.reset(); notify("Recorded.");
+    } catch (ex) { notify(ex.message, "error"); } finally { setPaying(false); }
   };
 
   return (
@@ -112,7 +121,7 @@ function Pandits({ pandits, pujas, onChanged, notify }) {
         <div key={p.id} className={`${card} p-4 flex flex-wrap items-center justify-between gap-2`}>
           <div className="text-sm">
             <div className="font-bold">{p.name} {!p.active && <span className="text-red-700 font-normal">(inactive)</span>}</div>
-            <div className="text-neutral-600">{p.phone} · {p.expertise.length} pujas</div>
+            <div className="text-neutral-600">{p.phone} · {p.expertise.length} pujas{p.leave?.length ? ` · on leave ${p.leave.slice(0, 5).join(", ")}${p.leave.length > 5 ? "…" : ""}` : ""}</div>
           </div>
           <div className="flex gap-2 text-sm">
             <button onClick={() => edit(p)} className="rounded-lg border border-neutral-300 px-3 py-1.5">Edit</button>
@@ -127,7 +136,7 @@ function Pandits({ pandits, pujas, onChanged, notify }) {
                 <input name="amount" type="number" required placeholder="Amount" aria-label="Amount" className={input} />
                 <select name="method" aria-label="Method" className={input}><option value="upi">UPI</option><option value="bank">Bank</option><option value="cash">Cash</option><option value="correction">Correction</option></select>
                 <input name="reference" placeholder="Reference" aria-label="Reference" className={input} />
-                <button className="rounded-lg bg-neutral-900 text-white px-4 font-semibold">Record payment to him</button>
+                <button disabled={paying} className="rounded-lg bg-neutral-900 text-white px-4 py-1.5 font-semibold disabled:opacity-60">Record payment to him</button>
               </form>
               {money.payouts.map((x) => <div key={x.id} className="text-neutral-600">{fmtWhen(x.created_at)} · {rupees(x.amount)} · {x.method.replace("_", " ")} {x.reference}</div>)}
             </div>

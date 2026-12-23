@@ -27,10 +27,10 @@ MONGO_COLLECTIONS = ["pujas", "festivals", "booking_events", "enquiries"]
 def _pg_models():
     from accounts.models import User
     from bookings.models import Booking, GatewayOrder, Payment, Review, SlotLock
-    from pandits.models import Pandit, Payout
+    from pandits.models import Leave, Pandit, Payout
     # restore order matters (parents before children)
     return [("users", User), ("pandits", Pandit), ("bookings", Booking), ("payments", Payment),
-            ("gateway_orders", GatewayOrder), ("slot_locks", SlotLock), ("reviews", Review), ("payouts", Payout)]
+            ("gateway_orders", GatewayOrder), ("slot_locks", SlotLock), ("reviews", Review), ("payouts", Payout), ("leave", Leave)]
 
 
 def _snapshot():

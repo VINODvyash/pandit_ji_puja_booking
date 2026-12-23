@@ -17,6 +17,7 @@ urlpatterns = [
     path("bookings/<str:order_id>/checkout/verify", v.CheckoutVerifyView.as_view()),
     path("payments/razorpay/webhook", v.RazorpayWebhookView.as_view()),
     path("bookings/<str:order_id>/cancel", v.BookingCancelView.as_view()),
+    path("bookings/<str:order_id>/slots", v.BookingSlotsView.as_view()),
     path("bookings/<str:order_id>/reschedule", v.BookingRescheduleView.as_view()),
     path("bookings/<str:order_id>/review", v.BookingReviewView.as_view()),
     path("admin/bookings/<str:order_id>/cash", v.AdminCashView.as_view()),

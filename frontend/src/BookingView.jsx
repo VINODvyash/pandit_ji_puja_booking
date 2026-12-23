@@ -28,7 +28,7 @@ function Reschedule({ booking: b, onDone, notify }) {
   const choose = async (d) => {
     setDate(d); setSlots(null);
     if (!d) return;
-    try { setSlots((await get(`/pujas/${b.puja.slug}/slots?date=${d}${b.pandit ? `&pandit=${b.pandit.id}` : ""}`)).slots.filter((s) => s.available)); }
+    try { setSlots((await get(`/bookings/${b.order_id}/slots?date=${d}`, { guestOrder: b.order_id })).slots.filter((s) => s.available && !(d === b.date && s.time === b.time))); }
     catch (e) { notify(e.message, "error"); }
   };
   const move = async (time) => {

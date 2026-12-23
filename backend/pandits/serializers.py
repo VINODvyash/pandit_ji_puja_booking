@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from accounts.serializers import PhoneField
 from catalog import store
+from core.timeutil import today_ist
 
 from .models import Pandit
 
@@ -29,6 +30,11 @@ class PanditAdminSerializer(serializers.ModelSerializer):
 
     has_login = serializers.SerializerMethodField()
 
+    leave = serializers.SerializerMethodField()
+
+    def get_leave(self, p):
+        return [x.date.isoformat() for x in p.leave_days.filter(date__gte=today_ist())]
+
     def get_has_login(self, p):
         return p.user_id is not None
 
@@ -39,7 +45,7 @@ class PanditAdminSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Pandit
-        fields = ["share_percent", "has_login", "id", "name", "phone", "city", "bio", "experience_years", "languages",
+        fields = ["share_percent", "has_login", "leave", "id", "name", "phone", "city", "bio", "experience_years", "languages",
                   "expertise", "photo_url",
                   "active", "sort_order"]
 

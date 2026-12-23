@@ -23,7 +23,7 @@ class PanditListView(APIView):
         qs = eligible(slug) if slug else Pandit.objects.filter(active=True)
         shown = Q(bookings__review__hidden=False)
         qs = qs.annotate(rating_average=Avg("bookings__review__rating", filter=shown),
-                         rating_count=Count("bookings__review", filter=shown))
+                         rating_count=Count("bookings__review", filter=shown)).order_by("sort_order", "name", "id")
         return Response({"results": PanditPublicSerializer(qs, many=True).data})
 
 

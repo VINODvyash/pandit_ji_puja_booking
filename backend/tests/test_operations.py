@@ -59,7 +59,7 @@ def test_password_reset_and_removal_end_sessions(api, admin_api, pandit):
     assert api.post("/api/v1/auth/refresh", {"refresh": data["refresh"]}, format="json").status_code == 401
     assert admin_api.delete(f"/api/v1/admin/pandits/{pandit.pk}/login").status_code == 204
     r = api.post("/api/v1/auth/login", {"phone": pandit.phone, "password": "Another#Pass77"}, format="json")
-    assert r.status_code == 401
+    assert r.status_code == 200 and r.data["user"]["role"] == "customer"
 
 
 def test_login_cannot_take_over_owner_and_weak_password_refused(admin_api, admin, pandit):
@@ -169,3 +169,52 @@ def test_backup_restores_logins_reviews_and_payouts(api, admin, admin_api, pandi
     assert p.user_id and p.payouts.count() == 1
     assert Booking.objects.get(order_id=oid).review.rating == 5
     assert auth(p.user).get("/api/v1/pandit/me").status_code == 200
+
+
+def test_leave_survives_cancel_and_move_of_a_booking_on_that_day(api, admin_api, pandit):
+    day = future_date()
+    first, hdr = confirmed(api, admin_api)
+    second, hdr2 = confirmed(api, admin_api, time="15:00")
+    mine, _data = pandit_login(admin_api, api, pandit)
+    mine.post("/api/v1/pandit/leave", {"date_from": day, "date_to": day}, format="json")
+    assert api.post(f"/api/v1/bookings/{first}/cancel", {}, format="json", **hdr).status_code == 200
+    r = api.post(f"/api/v1/bookings/{second}/reschedule", {"date": future_date(5), "time": "10:00"}, format="json", **hdr2)
+    assert r.status_code == 200
+    for time in ("10:00", "15:00"):
+        assert book(api, date=day, time=time).status_code == 409
+    r = api.post(f"/api/v1/bookings/{second}/reschedule", {"date": day, "time": "10:00"}, format="json", **hdr2)
+    assert r.status_code == 409
+
+
+def test_existing_account_is_not_taken_over_without_confirmation(admin_api, customer, pandit):
+    pandit.phone = customer.phone
+    pandit.save()
+    url = f"/api/v1/admin/pandits/{pandit.pk}/login"
+    r = admin_api.post(url, {"password": PASSWORD}, format="json")
+    assert r.status_code == 409 and r.data["error"]["code"] == "account_exists"
+    customer.refresh_from_db()
+    assert customer.check_password("Str0ng#Pass1")
+    assert admin_api.post(url, {"password": PASSWORD, "replace": True}, format="json").status_code == 200
+    assert admin_api.post(url, {"password": PASSWORD}, format="json").status_code == 200  # plain reset afterwards
+
+
+def test_double_submitted_payout_is_recorded_once(admin_api, pandit):
+    url = f"/api/v1/admin/pandits/{pandit.pk}/payouts"
+    body = {"amount": 500, "method": "upi", "reference": "t1"}
+    assert admin_api.post(url, body, format="json").status_code == 201
+    assert admin_api.post(url, body, format="json").status_code == 409
+    assert pandit.payouts.count() == 1
+
+
+def test_move_picker_offers_times_overlapping_the_current_one(api, admin_api):
+    oid, hdr = confirmed(api, admin_api)
+    slots = api.get(f"/api/v1/bookings/{oid}/slots?date={future_date()}", **hdr).data["slots"]
+    assert next(s for s in slots if s["time"] == "10:30")["available"]
+    assert api.get(f"/api/v1/bookings/{oid}/slots?date={future_date()}").status_code == 404
+
+
+def test_public_pandits_keep_the_owner_order(api, pandit):
+    Pandit.objects.filter(pk=pandit.pk).update(name="Mmm", sort_order=10)
+    Pandit.objects.create(name="Zed", phone="+919833333331", expertise=[], sort_order=50)
+    Pandit.objects.create(name="Aaa", phone="+919833333332", expertise=[], sort_order=200)
+    assert [p["name"] for p in api.get("/api/v1/pandits").data["results"]] == ["Mmm", "Zed", "Aaa"]

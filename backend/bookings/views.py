@@ -302,6 +302,19 @@ class BookingCancelView(APIView):
         return Response(booking_json(b))
 
 
+class BookingSlotsView(APIView):
+    """Free times for moving this booking: its own current time does not count as taken."""
+
+    def get(self, request, order_id):
+        b = get_booking_for(request, order_id)
+        d = parse_date(request.query_params.get("date", ""))
+        if not d:
+            raise bad_request("invalid_date", "date must be YYYY-MM-DD")
+        puja = {"slug": b.puja_slug, "duration_min": b.duration_min}
+        return Response({"date": d.isoformat(),
+                         "slots": services.slots_for_date(puja, d, pandit_id=b.pandit_id, ignore_booking=b.pk)})
+
+
 class BookingRescheduleView(APIView):
     throttle_scope = "booking"
 

@@ -1,7 +1,10 @@
 """The Pandit's own screen, and the owner's tools for Pandit logins and payouts."""
+from datetime import timedelta
+
 from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
 from django.db.models import Sum
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
@@ -9,17 +12,16 @@ from rest_framework.views import APIView
 
 from accounts.models import User
 from bookings import notify, services
-from bookings.models import Booking, SlotLock
+from bookings.models import Booking
 from core.errors import ApiError, bad_request, conflict, not_found
 from core.timeutil import parse_date, today_ist
 
-from .models import Pandit, Payout
-
-LEAVE = "leave: "  # Pandits can remove only their own leave, never the owner's blocks
+from .models import Leave, Pandit, Payout
 
 
 class PasswordSerializer(serializers.Serializer):
     password = serializers.CharField(max_length=128, trim_whitespace=False)
+    replace = serializers.BooleanField(required=False, default=False)
 
     def validate_password(self, v):
         validate_password(v)
@@ -76,10 +78,7 @@ def _job(b):
 
 
 def _leave_days(p):
-    rows = SlotLock.objects.filter(pandit=p, booking__isnull=True, reason__startswith=LEAVE,
-                                   unit__gte=today_ist().isoformat()).values_list("unit", "reason")
-    days = {unit[:10]: reason[len(LEAVE):] for unit, reason in rows}
-    return [{"date": d, "reason": r} for d, r in sorted(days.items())]
+    return [{"date": x.date.isoformat(), "reason": x.reason} for x in p.leave_days.filter(date__gte=today_ist())]
 
 
 def _me(request):
@@ -110,7 +109,9 @@ class PanditLeaveView(APIView):
         s.is_valid(raise_exception=True)
         d = s.validated_data
         with transaction.atomic():
-            services.block_time(d["date_from"], d["date_to"], 0, 24 * 60, LEAVE + d["reason"], request.user, p.pk)
+            days = (d["date_to"] - d["date_from"]).days + 1
+            Leave.objects.bulk_create([Leave(pandit=p, date=d["date_from"] + timedelta(days=n), reason=d["reason"])
+                                       for n in range(days)], ignore_conflicts=True)
             clashes = sorted(p.bookings.filter(status__in=services.ACTIVE, date__range=(d["date_from"], d["date_to"]))
                              .values_list("order_id", flat=True))
             if clashes:
@@ -122,7 +123,7 @@ class PanditLeaveView(APIView):
         a, b = parse_date(request.query_params.get("date_from", "")), parse_date(request.query_params.get("date_to", ""))
         if not a or not b or b < a or (b - a).days > 60:
             raise bad_request("invalid_date", "Give date_from and date_to (YYYY-MM-DD)")
-        services.unblock_time(a, b, p.pk, LEAVE)
+        p.leave_days.filter(date__range=(a, b)).delete()
         return Response({"leave": _leave_days(p)})
 
 
@@ -134,7 +135,8 @@ def _pandit_or_404(pk):
 
 
 class AdminPanditLoginView(APIView):
-    """Set (or reset) the password a Pandit uses with his mobile number; DELETE removes his access."""
+    """Set (or reset) the password a Pandit uses with his mobile number; DELETE removes his access.
+    Taking over an account that already exists needs `replace: true`, so a mistyped number cannot do it silently."""
     permission_classes = [IsAdminUser]
 
     def post(self, request, pandit_id):
@@ -146,6 +148,9 @@ class AdminPanditLoginView(APIView):
             user = User.objects.filter(phone=p.phone).first()
             if user and user.is_staff:
                 raise conflict("owner_account", "This number is a dashboard account. Use a different number.")
+            if user and user.pk != p.user_id and not s.validated_data["replace"]:
+                raise conflict("account_exists", f"An account for {p.phone} already exists ({user.name}, "
+                               f"{user.bookings.count()} bookings).")
             if user:
                 # whoever registered this number before loses access: the password changes and sessions end
                 user.set_password(password)
@@ -159,11 +164,8 @@ class AdminPanditLoginView(APIView):
 
     def delete(self, request, pandit_id):
         p = _pandit_or_404(pandit_id)
-        if p.user:
-            p.user.set_unusable_password()
-            p.user.save(update_fields=["password"])
-            p.user = None
-            p.save(update_fields=["user"])
+        p.user = None  # the Pandit screen checks this link on every request; the account itself is left alone
+        p.save(update_fields=["user"])
         return Response(status=204)
 
 
@@ -177,5 +179,10 @@ class AdminPayoutView(APIView):
         p = _pandit_or_404(pandit_id)
         s = PayoutSerializer(data=request.data)
         s.is_valid(raise_exception=True)
-        Payout.objects.create(pandit=p, created_by=request.user, **s.validated_data)
+        with transaction.atomic():
+            Pandit.objects.select_for_update().get(pk=p.pk)
+            recent = timezone.now() - timedelta(minutes=1)
+            if p.payouts.filter(created_at__gte=recent, **s.validated_data).exists():
+                raise conflict("duplicate_payout", "This was just recorded. To record it again, change the reference.")
+            Payout.objects.create(pandit=p, created_by=request.user, **s.validated_data)
         return Response(ledger(p), status=201)
