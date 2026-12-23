@@ -5,6 +5,7 @@ import BookingForm from "./BookingForm.jsx";
 import BookingView from "./BookingView.jsx";
 import EnquiryForm from "./EnquiryForm.jsx";
 import Admin from "./Admin.jsx";
+import PanditHome from "./PanditHome.jsx";
 import PujaCard from "./PujaCard.jsx";
 import { FESTIVAL_EMOJI, useSet } from "./prefs.js";
 import { ErrorBox, fmtWhen, rupees, Section, StatusBadge, Toast } from "./ui.jsx";
@@ -96,6 +97,7 @@ export default function App() {
 
   const c = meta?.pandit ?? FALLBACK_CONTACT;
   const isAdmin = user?.role === "admin";
+  const isPandit = user?.role === "pandit";
   const shown = onlySaved ? pujas.filter((p) => saved.includes(p.slug)) : pujas;
   const Tab = ({ onClick, label, icon, active }) => (
     <button type="button" onClick={onClick} className={`flex flex-col items-center gap-0.5 text-[11px] ${active ? "text-neutral-900 font-semibold" : "text-neutral-500"}`}><span className="text-xl leading-none">{icon}</span>{label}</button>
@@ -111,6 +113,7 @@ export default function App() {
           </button>
           <div className="flex items-center gap-3 text-sm">
             {isAdmin && <button type="button" onClick={() => setView(view === "admin" ? "site" : "admin")} className="rounded-full bg-neutral-900 text-white px-3 py-1 text-xs font-semibold" data-testid="admin-btn">{view === "admin" ? "Website" : "Dashboard"}</button>}
+            {isPandit && <button type="button" onClick={() => setView(view === "pandit" ? "site" : "pandit")} className="rounded-full bg-neutral-900 text-white px-3 py-1 text-xs font-semibold" data-testid="pandit-btn">{view === "pandit" ? "Website" : "My jobs"}</button>}
             {user ? (
               <><span className="hidden sm:inline text-neutral-600">Hi, {user.name.split(" ")[0]}</span><button onClick={logout} className="font-semibold text-pink-600">Logout</button></>
             ) : (
@@ -120,7 +123,7 @@ export default function App() {
         </div>
       </header>
 
-      {view === "admin" && isAdmin ? <Admin notify={notify} /> : (<>
+      {view === "admin" && isAdmin ? <Admin notify={notify} /> : view === "pandit" && isPandit ? <PanditHome notify={notify} /> : (<>
       <section className="max-w-3xl mx-auto px-4 pt-4" aria-label="Festival advance booking">
         <div className="flex gap-4 overflow-x-auto no-scrollbar py-2" data-testid="stories">
           {festivals.length === 0 && Array.from({ length: 6 }).map((_, i) => <div key={i} className="shrink-0 w-[72px] h-[72px] rounded-full skeleton" />)}
@@ -137,7 +140,7 @@ export default function App() {
       <section className="max-w-3xl mx-auto px-4 mt-6">
         <div className="rounded-2xl bg-ig text-white p-6 shadow-sm">
           <h1 className="text-2xl md:text-3xl font-extrabold leading-tight">Book trusted puja &amp; rituals with {c.name}</h1>
-          <p className="mt-2 text-white/90 text-sm md:text-base">Pick a free slot, choose Pandit Ji only or a full package with all samagri, pay the advance by UPI and get confirmation on WhatsApp.</p>
+          <p className="mt-2 text-white/90 text-sm md:text-base">Pick a free slot, choose Pandit Ji only or a full package with all samagri, pay the advance online and get confirmation on WhatsApp.</p>
           <div className="mt-4 flex flex-wrap gap-3">
             <a href="#booking" className="rounded-xl bg-white text-neutral-900 font-semibold px-5 py-2.5 active:scale-[.98] transition">Book now</a>
             <a href="#enquiry" className="rounded-xl border border-white/70 font-semibold px-5 py-2.5 active:scale-[.98] transition">Ask a question</a>
@@ -205,7 +208,7 @@ export default function App() {
           </div>
           <div className="md:col-span-2 rounded-2xl border border-neutral-200 p-4 text-sm text-neutral-700 bg-neutral-50">
             <div className="font-semibold text-neutral-900">WhatsApp notifications</div>
-            <p className="mt-1">Once you book or send an enquiry, Pandit Ji is notified on WhatsApp and you receive a confirmation message on the number you entered. Advance payments are verified by Pandit Ji, usually within a few hours.</p>
+            <p className="mt-1">Once you book or send an enquiry, Pandit Ji is notified on WhatsApp and you receive a confirmation message on the number you entered. {meta?.payment.online ? "Online payments confirm your booking straight away." : "Advance payments are verified by us, usually within a few hours."}</p>
             {meta && <p className="mt-2">Free cancellation up to {meta.rules.cancel_cutoff_hours} hours before the puja. Bookings need at least {meta.rules.min_lead_hours} hours notice.</p>}
           </div>
         </div>
@@ -214,7 +217,13 @@ export default function App() {
       </>)}
 
       <footer className="border-t border-neutral-200 py-8 mt-10">
-        <div className="max-w-3xl mx-auto px-4 text-center text-sm text-neutral-500">© {new Date().getFullYear()} Puja &amp; Pandit Ji Services. All rights reserved.</div>
+        <div className="max-w-3xl mx-auto px-4 text-center text-sm text-neutral-500">
+          <nav className="flex flex-wrap justify-center gap-x-4 gap-y-1 mb-2" aria-label="Policies">
+            {[["about", "About us"], ["contact", "Contact us"], ["pricing", "Pricing"], ["terms", "Terms"], ["privacy", "Privacy"], ["refunds", "Cancellation & refunds"]]
+              .map(([k, label]) => <a key={k} href={`/${k}.html`} className="hover:underline">{label}</a>)}
+          </nav>
+          © {new Date().getFullYear()} Puja &amp; Pandit Ji Services. All rights reserved.
+        </div>
       </footer>
 
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-neutral-200 pb-[env(safe-area-inset-bottom)]" aria-label="Main">

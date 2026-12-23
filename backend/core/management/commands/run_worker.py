@@ -4,7 +4,7 @@ import time
 
 from django.core.management.base import BaseCommand
 
-from bookings import services
+from bookings import payments, services
 from core import backup, outbox
 
 log = logging.getLogger(__name__)
@@ -24,6 +24,7 @@ class Command(BaseCommand):
         self.stdout.write("worker started")
         while not stop["now"]:
             try:
+                payments.reconcile()  # before expiry, so a paid booking is never released
                 services.expire_stale()
                 services.queue_reminders()
                 outbox.process(50)

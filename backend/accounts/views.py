@@ -1,26 +1,22 @@
-from datetime import timedelta
-
 from django.contrib.auth import authenticate
-from django.db import transaction
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from core.errors import ApiError
 
 from .models import User
 from .serializers import LoginSerializer, RegisterSerializer, UserSerializer
 
-MAX_FAILED = 5
-LOCK_MINUTES = 15
-
 
 def _tokens(user):
     refresh = RefreshToken.for_user(user)
-    refresh["role"] = "admin" if user.is_staff else "customer"
+    refresh["role"] = UserSerializer().get_role(user)
     return {"access": str(refresh.access_token), "refresh": str(refresh)}
 
 
@@ -42,28 +38,10 @@ class LoginView(APIView):
         s = LoginSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         phone, password = s.validated_data["phone"], s.validated_data["password"]
-        locked = failed = False
-        with transaction.atomic():
-            user = User.objects.select_for_update().filter(phone=phone).first()
-            if user and user.locked_until and user.locked_until > timezone.now():
-                locked = True
-            elif user and authenticate(request, phone=phone, password=password):
-                user.failed_logins, user.locked_until = 0, None
-                user.save(update_fields=["failed_logins", "locked_until"])
-            else:
-                failed = True
-                if user:
-                    user.failed_logins += 1
-                    if user.failed_logins >= MAX_FAILED:
-                        user.locked_until = timezone.now() + timedelta(minutes=LOCK_MINUTES)
-                        user.failed_logins = 0
-                    user.save(update_fields=["failed_logins", "locked_until"])
-                else:
-                    User().set_password(password)  # equalise timing for unknown numbers
-        # raise only after the transaction commits, otherwise the failure counter would be rolled back
-        if locked:
+        if User.objects.filter(phone=phone, locked_until__gt=timezone.now()).exists():
             raise ApiError(429, "account_locked", "Too many failed attempts. Try again later.")
-        if failed:
+        user = authenticate(request, phone=phone, password=password)  # counts failures, see backends.py
+        if not user:
             raise ApiError(401, "invalid_credentials", "Invalid phone or password")
         return Response({"user": UserSerializer(user).data, **_tokens(user)})
 
@@ -78,6 +56,8 @@ class RefreshView(APIView):
         try:
             old = RefreshToken(token)
             user = User.objects.get(pk=old["user_id"], is_active=True)
+            if old.get(api_settings.REVOKE_TOKEN_CLAIM) != get_md5_hash_password(user.password):
+                raise TokenError("password changed")
             old.blacklist()
         except (TokenError, User.DoesNotExist):
             raise ApiError(401, "invalid_token", "Invalid or expired refresh token") from None

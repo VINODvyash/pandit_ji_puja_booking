@@ -1,9 +1,12 @@
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from accounts.models import User
 from catalog import store
 from catalog.seed_data import FESTIVALS, PUJAS
 from core import mongo
+from core.phone import normalize_phone
+from pandits.models import Pandit
 
 
 class Command(BaseCommand):
@@ -26,9 +29,15 @@ class Command(BaseCommand):
             db.festivals.update_one({"name": name}, {"$setOnInsert": {"name": name}}, upsert=True)
         self.stdout.write(f"catalog: {added} added, {updated} overwritten, {len(FESTIVALS)} festivals ensured")
 
+        if not Pandit.objects.exists():
+            phone = normalize_phone(settings.PANDIT["PHONE"])
+            if not phone:
+                raise CommandError("PANDIT_PHONE is not a valid phone number")
+            Pandit.objects.create(name=settings.PANDIT["NAME"], phone=phone, expertise=sorted(p["slug"] for p in PUJAS))
+            self.stdout.write("first Pandit created from PANDIT_NAME / PANDIT_PHONE; add more in the dashboard")
+
         phone, password = settings_admin()
         if phone and password:
-            from core.phone import normalize_phone
             norm = normalize_phone(phone)
             if not norm:
                 raise CommandError("ADMIN_PHONE is not a valid phone number")

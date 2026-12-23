@@ -5,8 +5,8 @@ import { btnOutline, btnPrimary, ErrorBox, fmtWhen, inputCls, rupees, StatusBadg
 const ACTIVE = ["pending_payment", "payment_submitted", "confirmed"];
 const EVENT_LABEL = {
   created: "Booking created", payment_submitted: "Payment submitted", payment_verified: "Payment verified",
-  confirmed: "Booking confirmed", payment_rejected: "Payment rejected", cancelled: "Booking cancelled",
-  expired: "Hold expired", completed: "Puja completed",
+  confirmed: "Booking confirmed", reassigned: "Pandit Ji changed", refund_requested: "Refund started", payment_rejected: "Payment rejected", cancelled: "Booking cancelled",
+  expired: "Hold expired", completed: "Puja completed", rescheduled: "Date or time changed", reviewed: "Rating received",
 };
 
 function Countdown({ until }) {
@@ -20,12 +20,113 @@ function Countdown({ until }) {
   return <b>{String(Math.floor(left / 60)).padStart(2, "0")}:{String(left % 60).padStart(2, "0")}</b>;
 }
 
+function Reschedule({ booking: b, onDone, notify }) {
+  const [open, setOpen] = useState(false);
+  const [date, setDate] = useState("");
+  const [slots, setSlots] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const choose = async (d) => {
+    setDate(d); setSlots(null);
+    if (!d) return;
+    try { setSlots((await get(`/bookings/${b.order_id}/slots?date=${d}`, { guestOrder: b.order_id })).slots.filter((s) => s.available && !(d === b.date && s.time === b.time))); }
+    catch (e) { notify(e.message, "error"); }
+  };
+  const move = async (time) => {
+    if (!window.confirm(`Move the puja to ${date} at ${time}?`)) return;
+    setBusy(true);
+    try { onDone(await post(`/bookings/${b.order_id}/reschedule`, { date, time }, { guestOrder: b.order_id })); setOpen(false); notify("Booking moved."); }
+    catch (e) { notify(e.message, "error"); } finally { setBusy(false); }
+  };
+  if (!open) return <button type="button" onClick={() => setOpen(true)} className={btnOutline}>Change date or time</button>;
+  return (
+    <div className="w-full rounded-xl border border-neutral-200 p-3 text-sm grid gap-2">
+      <label>New date<input type="date" value={date} onChange={(e) => choose(e.target.value)} className={inputCls} /></label>
+      {slots && slots.length === 0 && <p>No free time on that day.</p>}
+      <div className="flex flex-wrap gap-2">{slots?.map((s) => <button key={s.time} type="button" disabled={busy} onClick={() => move(s.time)} className="rounded-full border border-neutral-300 px-3 py-1">{s.time}</button>)}</div>
+      <button type="button" onClick={() => setOpen(false)} className="justify-self-start underline">Close</button>
+    </div>
+  );
+}
+
+function Rating({ booking: b, onDone, notify }) {
+  const [rating, setRating] = useState(5);
+  const [comment, setComment] = useState("");
+  if (b.review) return <p className="text-sm">You rated this puja {"★".repeat(b.review.rating)}. Thank you.</p>;
+  const send = async (e) => {
+    e.preventDefault();
+    try { onDone(await post(`/bookings/${b.order_id}/review`, { rating, comment }, { guestOrder: b.order_id })); notify("Thank you for rating."); }
+    catch (ex) { notify(ex.message, "error"); }
+  };
+  return (
+    <form onSubmit={send} className="rounded-xl border border-neutral-200 p-3 grid gap-2 text-sm">
+      <label>How was the puja?
+        <select value={rating} onChange={(e) => setRating(Number(e.target.value))} className={inputCls}>
+          {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{"★".repeat(n)}</option>)}
+        </select>
+      </label>
+      <input placeholder="Comment (only we see it)" aria-label="Comment" maxLength={500} value={comment} onChange={(e) => setComment(e.target.value)} className={inputCls} />
+      <button className={`${btnOutline} justify-self-start`}>Send rating</button>
+    </form>
+  );
+}
+
+const loadCheckout = () => new Promise((resolve, reject) => {
+  if (window.Razorpay) return resolve();
+  const s = document.createElement("script");
+  s.src = "https://checkout.razorpay.com/v1/checkout.js";
+  s.onload = resolve;
+  s.onerror = () => { s.remove(); reject(new Error("Could not load the payment window. Check your connection.")); };
+  document.body.appendChild(s);
+});
+
+function OnlinePayment({ booking, onPaid, notify }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const kind = booking.status === "pending_payment" ? "advance" : "balance";
+  const amount = kind === "advance" ? booking.pricing.advance_amount : booking.pricing.due_amount;
+  const guest = { guestOrder: booking.order_id };
+
+  const pay = async () => {
+    setBusy(true); setErr("");
+    try {
+      await loadCheckout();
+      const o = await post(`/bookings/${booking.order_id}/checkout`, { kind }, guest);
+      const rzp = new window.Razorpay({
+        key: o.key_id, order_id: o.razorpay_order_id, amount: o.amount, currency: o.currency,
+        name: o.name, description: o.description, prefill: o.prefill,
+        ...(o.timeout_seconds ? { timeout: o.timeout_seconds } : {}),
+        modal: { ondismiss: () => setBusy(false) },
+        handler: async (result) => {
+          try {
+            const b = await post(`/bookings/${booking.order_id}/checkout/verify`, result, guest);
+            notify(b.status === "confirmed" ? "Payment received. Thank you!" : "Payment is being processed. This page will update.");
+          } catch (e) { setErr(`${e.message} If money was taken, it will be matched automatically; do not pay again yet.`); }
+          finally { setBusy(false); onPaid(); }
+        },
+      });
+      rzp.open();
+    } catch (e) { setErr(e.message); setBusy(false); }
+  };
+
+  return (
+    <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-5 grid gap-3" data-testid="online-payment">
+      <div className="font-semibold text-slate-800">Pay {kind}: {rupees(amount)}</div>
+      {kind === "advance" && booking.hold_expires_at && (
+        <div className="text-sm text-neutral-900">Slot held for <Countdown until={booking.hold_expires_at} /> more minutes</div>
+      )}
+      <p className="text-sm text-slate-600">UPI, cards and netbanking, securely through Razorpay.</p>
+      <ErrorBox message={err} />
+      <button type="button" disabled={busy} onClick={pay} className={btnPrimary}>{busy ? "Please wait…" : "Pay now"}</button>
+    </div>
+  );
+}
+
 function PaymentPanel({ booking, onPaid, notify }) {
   const [info, setInfo] = useState(null);
   const [utr, setUtr] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const kind = booking.status === "confirmed" ? "balance" : "advance";
+  const kind = booking.status === "pending_payment" ? "advance" : "balance";
 
   useEffect(() => {
     let live = true;
@@ -119,13 +220,14 @@ function Receipt({ b, meta }) {
           </div>
           {b.notes && <div className="mt-3 text-sm"><div className="font-semibold">Notes</div><div className="muted">{b.notes}</div></div>}
           <hr className="my-3" />
-          <div className="text-sm"><div className="font-semibold">Pandit Ji</div><div className="muted">{meta?.pandit.name} · {meta?.pandit.phone}</div></div>
+          <div className="text-sm"><div className="font-semibold">Pandit Ji</div><div className="muted">{[b.pandit?.name, b.pandit?.phone].filter(Boolean).join(" · ") || "To be assigned"}</div></div>
+          <div className="text-sm mt-2"><div className="font-semibold">Support</div><div className="muted">{meta?.pandit.phone}</div></div>
         </div>
       </div>
       <div className="flex flex-wrap gap-3 mt-4">
         <button type="button" onClick={print} className={btnPrimary}>Print / Save PDF</button>
         <a href={`https://wa.me/${phone}?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer" className={btnOutline}>Send receipt on WhatsApp</a>
-        <a href={b.whatsapp_link} target="_blank" rel="noreferrer" className={btnOutline}>Message Pandit Ji on WhatsApp</a>
+        <a href={b.whatsapp_link} target="_blank" rel="noreferrer" className={btnOutline}>Message us on WhatsApp</a>
       </div>
     </div>
   );
@@ -163,7 +265,7 @@ export default function BookingView({ orderId, meta, notify, onClose }) {
   if (err) return <ErrorBox message={err} onRetry={load} />;
   if (!b) return <div className="text-slate-500">Loading booking…</div>;
   const needsAdvance = b.status === "pending_payment";
-  const needsBalance = b.status === "confirmed" && b.pricing.due_amount > 0 && !b.payments.some((p) => p.kind === "balance" && p.status === "submitted");
+  const needsBalance = ["confirmed", "completed"].includes(b.status) && b.pricing.due_amount > 0 && !b.payments.some((p) => p.kind === "balance" && p.status === "submitted");
 
   return (
     <div className="grid gap-4" data-testid="booking-view">
@@ -176,9 +278,17 @@ export default function BookingView({ orderId, meta, notify, onClose }) {
       </div>
       {b.status === "payment_submitted" && <div className="rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-sm p-3">Your payment reference is with Pandit Ji for verification. This page updates automatically, and you will get a WhatsApp message once confirmed.</div>}
       {b.status === "confirmed" && <div className="rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm p-3">Your booking is confirmed for {fmtWhen(b.start_at)} IST. Balance of {rupees(b.pricing.due_amount)} is payable after the puja.</div>}
-      {(needsAdvance || needsBalance) && <PaymentPanel booking={b} onPaid={load} notify={notify} />}
+      {(needsAdvance || needsBalance) && meta?.payment.online && <OnlinePayment booking={b} onPaid={load} notify={notify} />}
+      {(needsAdvance || needsBalance) && meta?.payment.manual_upi && <PaymentPanel booking={b} onPaid={load} notify={notify} />}
+      {b.refund_due && <div className="rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-sm p-3">
+        {b.payments.some((p) => p.refund_status) && b.payments.every((p) => !p.refund_status || p.refund_status === "processed")
+          ? "Your refund has been sent. Banks usually take 5 to 7 working days to show it."
+          : "Your refund is being processed."}
+      </div>}
       <Receipt b={b} meta={meta} />
+      {b.status === "completed" && <Rating booking={b} onDone={setB} notify={notify} />}
       <div className="flex flex-wrap gap-3">
+        {b.can_reschedule && <Reschedule booking={b} onDone={setB} notify={notify} />}
         {ACTIVE.includes(b.status) && <button disabled={busy} onClick={cancel} className={btnOutline}>Cancel booking</button>}
         <button onClick={showHistory} className={btnOutline}>Show booking history</button>
       </div>

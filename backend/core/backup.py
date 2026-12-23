@@ -8,8 +8,10 @@ import json
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
+from importlib import import_module
 
 from bson import Binary, json_util
+from django.apps import apps
 from django.conf import settings
 from django.core import serializers
 from django.core.management.color import no_style
@@ -24,9 +26,11 @@ MONGO_COLLECTIONS = ["pujas", "festivals", "booking_events", "enquiries"]
 
 def _pg_models():
     from accounts.models import User
-    from bookings.models import Booking, Payment, SlotLock
+    from bookings.models import Booking, GatewayOrder, Payment, Review, SlotLock
+    from pandits.models import Leave, Pandit, Payout
     # restore order matters (parents before children)
-    return [("users", User), ("bookings", Booking), ("payments", Payment), ("slot_locks", SlotLock)]
+    return [("users", User), ("pandits", Pandit), ("bookings", Booking), ("payments", Payment),
+            ("gateway_orders", GatewayOrder), ("slot_locks", SlotLock), ("reviews", Review), ("payouts", Payout), ("leave", Leave)]
 
 
 def _snapshot():
@@ -116,14 +120,22 @@ def restore_backup(backup_id):
     snap = json.loads(gzip.decompress(raw))
     safety = create_backup("pre-restore", "system")
 
-    from bookings.models import Booking, Payment, SlotLock
+    from bookings.models import Booking, GatewayOrder, Payment, Review, SlotLock
+    from pandits.models import Pandit, Payout
     with transaction.atomic():
+        Review.objects.all().delete()
+        Payout.objects.all().delete()
+        GatewayOrder.objects.all().delete()
         Payment.objects.all().delete()
         SlotLock.objects.all().delete()
         Booking.objects.all().delete()
+        if "pandits" in snap["postgres"]:  # snapshots from before multi-Pandit support have none
+            Pandit.objects.all().delete()
         for label, _model in _pg_models():
-            for obj in serializers.deserialize("json", json.dumps(snap["postgres"][label])):
+            for obj in serializers.deserialize("json", json.dumps(snap["postgres"].get(label, []))):
                 obj.save()
+        # bookings from a snapshot taken before multi-Pandit support need a Pandit
+        import_module("bookings.migrations.0003_assign_existing_bookings").assign(apps, None)
         with connection.cursor() as cur:
             for sql in connection.ops.sequence_reset_sql(no_style(), [m for _, m in _pg_models()]):
                 cur.execute(sql)

@@ -1,4 +1,5 @@
 .venv
+staticfiles/
 __pycache__
 *.pyc
 .env

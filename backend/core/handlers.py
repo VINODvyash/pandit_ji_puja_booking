@@ -35,6 +35,11 @@ def index_booking(p):
             "puja_name": b.puja_name, "city": b.city, "status": b.status, "date": b.date.isoformat()})
 
 
+def send_refund(p):
+    from bookings import payments
+    payments.send_refund(p["payment_id"])
+
+
 def send_whatsapp(p):
     from bookings import whatsapp
     try:

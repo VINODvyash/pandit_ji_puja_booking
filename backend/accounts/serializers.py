@@ -48,4 +48,7 @@ class UserSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "phone", "email", "role"]
 
     def get_role(self, u):
-        return "admin" if u.is_staff else "customer"
+        if u.is_staff:
+            return "admin"
+        profile = getattr(u, "pandit_profile", None)
+        return "pandit" if profile and profile.active else "customer"
