@@ -17,7 +17,7 @@ from pandits.models import Pandit
 from pandits.views import eligible
 
 from . import notify
-from .models import Booking, Payment, SlotLock
+from .models import Booking, Payment, Review, SlotLock
 
 B = lambda: settings.BOOKING  # noqa: E731 - read lazily so tests can override settings
 UTR_RE = re.compile(r"^[A-Za-z0-9]{8,30}$")
@@ -399,7 +399,8 @@ def complete_booking(booking, admin):
         if b.status != Booking.Status.CONFIRMED:
             raise conflict("not_confirmed", "Only confirmed bookings can be completed")
         b.status = Booking.Status.COMPLETED
-        b.save(update_fields=["status", "updated_at"])
+        b.pandit_share = b.total * b.pandit.share_percent // 100 if b.pandit else 0
+        b.save(update_fields=["status", "pandit_share", "updated_at"])
         record(b, "completed", _actor(admin))
     return b
 
@@ -431,8 +432,72 @@ def block_time(date_from, date_to, start_min, end_min, reason, admin, pandit_id=
     return blocked, taken
 
 
-def unblock_time(date_from, date_to, pandit_id=None):
-    qs = SlotLock.objects.filter(booking__isnull=True, pandit_id=pandit_id, unit__gte=f"{date_from.isoformat()}T0000",
+def reschedule_blocker(b, is_admin=False, now=None):
+    """Why this booking cannot be moved online, or None if it can."""
+    now = now or datetime.now(UTC)
+    if b.status not in ACTIVE:
+        return "not_reschedulable", f"A {b.status} booking cannot be moved"
+    if b.status == Booking.Status.PENDING_PAYMENT and b.hold_expires_at and b.hold_expires_at <= now:
+        return "booking_expired", "This booking expired. Please book again."
+    if is_admin:
+        return None
+    call = f"Please call {settings.PANDIT['PHONE']}."
+    if b.festival:
+        return "festival_booking", f"Festival bookings cannot be moved online. {call}"
+    if b.reschedule_count >= B()["MAX_RESCHEDULES"]:
+        return "too_many_changes", f"This booking has already been moved. {call}"
+    if b.start_at - now < timedelta(hours=B()["CANCEL_CUTOFF_HOURS"]):
+        return "too_late_to_reschedule", (f"Bookings can be moved online up to {B()['CANCEL_CUTOFF_HOURS']} hours "
+                                          f"before the puja. {call}")
+    return None
+
+
+def reschedule_booking(booking, d, hhmm, actor_user, now=None):
+    """Same puja, price and Pandit at a new time. If the new time is taken, nothing changes."""
+    now = now or datetime.now(UTC)
+    is_admin = bool(actor_user and actor_user.is_staff)
+    expire_stale(now)
+    with transaction.atomic():
+        b = _locked(booking.pk)
+        blocker = reschedule_blocker(b, is_admin, now)
+        if blocker:
+            raise conflict(*blocker)
+        if b.date == d and b.time == hhmm:
+            return b
+        start, end, units = resolve_slot({"duration_min": b.duration_min}, d, hhmm, now)
+        busy = conflict("slot_taken", "Your Pandit Ji is not free at that time. Please pick another slot.")
+        if not b.pandit or not b.pandit.active or _taken(d, d, now).get(None, set()) & set(units):
+            raise busy
+        SlotLock.objects.filter(booking=b).delete()
+        expires = b.hold_expires_at if b.status == Booking.Status.PENDING_PAYMENT else None
+        if not lock_units(b, b.pandit_id, units, expires):
+            raise busy  # rolls the delete back
+        old = b.start_at
+        b.date, b.time, b.start_at, b.end_at, b.reminder_sent_at = d, hhmm, start, end, None
+        if not is_admin:
+            b.reschedule_count += 1
+        b.save(update_fields=["date", "time", "start_at", "end_at", "reminder_sent_at", "reschedule_count", "updated_at"])
+        record(b, "rescheduled", _actor(actor_user), {"from": old.isoformat(), "to": start.isoformat()})
+        notify.rescheduled(b, old)
+    return b
+
+
+def add_review(booking, rating, comment):
+    with transaction.atomic():
+        b = _locked(booking.pk)
+        if b.status != Booking.Status.COMPLETED:
+            raise conflict("not_completed", "You can rate the puja after it is completed")
+        if Review.objects.filter(booking=b).exists():
+            raise conflict("already_reviewed", "You have already rated this puja")
+        Review.objects.create(booking=b, rating=rating, comment=comment)
+        record(b, "reviewed", "customer", {"rating": rating})
+    return b
+
+
+def unblock_time(date_from, date_to, pandit_id=None, reason_prefix=""):
+    qs = SlotLock.objects.filter(booking__isnull=True,
+                                 reason__startswith=reason_prefix, pandit_id=pandit_id,
+                                 unit__gte=f"{date_from.isoformat()}T0000",
                                  unit__lte=f"{date_to.isoformat()}T2359")
     n, _ = qs.delete()
     return n

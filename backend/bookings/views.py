@@ -19,18 +19,22 @@ from core.timeutil import parse_date, to_minutes
 from pandits.models import Pandit
 
 from . import captcha, enquiry, gateway, notify, payments, services
-from .models import Booking, Payment
+from .models import Booking, Payment, Review
 from .serializers import (
     AdminCancelSerializer,
     AssignSerializer,
     BlockSerializer,
     BookingCreateSerializer,
     CancelSerializer,
+    CashSerializer,
     CheckoutSerializer,
     CheckoutVerifySerializer,
     PaymentSubmitSerializer,
     QuoteSerializer,
     RejectSerializer,
+    RescheduleSerializer,
+    ReviewSerializer,
+    ReviewUpdateSerializer,
 )
 
 
@@ -49,6 +53,10 @@ def _pandit_json(b, admin):
     if admin or b.status in (Booking.Status.CONFIRMED, Booking.Status.COMPLETED):
         out["phone"] = b.pandit.phone
     return out
+
+
+def _review_json(r):
+    return {"id": r.pk, "rating": r.rating, "comment": r.comment, "hidden": r.hidden} if r else None
 
 
 def booking_json(b, admin=False):
@@ -73,6 +81,8 @@ def booking_json(b, admin=False):
         "payments": [payment_json(p) for p in b.payments.all()],
         "hold_expires_at": b.hold_expires_at, "refund_due": b.refund_due, "created_at": b.created_at,
         "whatsapp_link": notify.wa_me_link(b),
+        "can_reschedule": services.reschedule_blocker(b, admin) is None,
+        "review": _review_json(getattr(b, "review", None)),
     }
     if admin:
         out["user_id"] = b.user_id
@@ -292,6 +302,70 @@ class BookingCancelView(APIView):
         return Response(booking_json(b))
 
 
+class BookingRescheduleView(APIView):
+    throttle_scope = "booking"
+
+    def post(self, request, order_id):
+        b = get_booking_for(request, order_id)
+        s = RescheduleSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        user = request.user if request.user and request.user.is_authenticated else None
+        b = services.reschedule_booking(b, s.validated_data["date"], s.validated_data["time"], user)
+        return Response(booking_json(b, admin=bool(user and user.is_staff)))
+
+
+class BookingReviewView(APIView):
+    throttle_scope = "payment"
+
+    def post(self, request, order_id):
+        b = get_booking_for(request, order_id)
+        s = ReviewSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        b = services.add_review(b, s.validated_data["rating"], s.validated_data["comment"])
+        return Response(booking_json(b), status=201)
+
+
+class AdminCashView(APIView):
+    permission_classes = [IsAdminUser]
+
+    def post(self, request, order_id):
+        b = Booking.objects.filter(order_id=order_id).first()
+        if not b:
+            raise not_found("Booking not found")
+        s = CashSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        b = payments.record_cash(b, s.validated_data["collected_by"] == "pandit", request.user)
+        return Response(booking_json(b, admin=True))
+
+
+def _admin_review_json(r):
+    b = r.booking
+    return {**_review_json(r), "order_id": b.order_id, "customer": b.customer_name, "puja": b.puja_name,
+            "pandit": b.pandit.name if b.pandit else "", "created_at": r.created_at}
+
+
+class AdminReviewListView(APIView):
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        qs = Review.objects.select_related("booking", "booking__pandit")[:200]
+        return Response({"results": [_admin_review_json(r) for r in qs]})
+
+
+class AdminReviewDetailView(APIView):
+    permission_classes = [IsAdminUser]
+
+    def patch(self, request, review_id):
+        r = Review.objects.filter(pk=review_id).first()
+        if not r:
+            raise not_found("Review not found")
+        s = ReviewUpdateSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        r.hidden = s.validated_data["hidden"]
+        r.save(update_fields=["hidden"])
+        return Response(_admin_review_json(r))
+
+
 class BookingHistoryView(APIView):
     def get(self, request, order_id):
         b = get_booking_for(request, order_id)
@@ -304,7 +378,7 @@ class MyBookingsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        qs = Booking.objects.filter(user=request.user).select_related("pandit").prefetch_related("payments")
+        qs = Booking.objects.filter(user=request.user).select_related("pandit", "review").prefetch_related("payments")
         return Response({"results": [booking_json(b) for b in qs[:100]]})
 
 
@@ -313,7 +387,7 @@ class AdminBookingListView(APIView):
     permission_classes = [IsAdminUser]
 
     def get(self, request):
-        qs = Booking.objects.all().select_related("pandit").prefetch_related("payments")
+        qs = Booking.objects.all().select_related("pandit", "review").prefetch_related("payments")
         p = request.query_params
         if p.get("status"):
             qs = qs.filter(status=p["status"])

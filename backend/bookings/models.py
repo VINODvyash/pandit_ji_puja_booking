@@ -61,6 +61,8 @@ class Booking(models.Model):
     cancel_reason = models.CharField(max_length=200, blank=True)
     refund_due = models.BooleanField(default=False)
     reminder_sent_at = models.DateTimeField(null=True, blank=True)
+    reschedule_count = models.PositiveSmallIntegerField(default=0)
+    pandit_share = models.PositiveIntegerField(null=True, blank=True)  # fixed when the puja is completed
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -137,6 +139,18 @@ class SlotLock(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=["pandit", "unit"], name="one_lock_per_pandit_unit",
                                                nulls_distinct=False)]
+
+
+class Review(models.Model):
+    booking = models.OneToOneField(Booking, on_delete=models.CASCADE, related_name="review")
+    rating = models.PositiveSmallIntegerField()
+    comment = models.CharField(max_length=500, blank=True)  # seen by the owner only
+    hidden = models.BooleanField(default=False)  # left out of the public average
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-id"]
+        constraints = [models.CheckConstraint(condition=models.Q(rating__gte=1, rating__lte=5), name="rating_1_to_5")]
 
 
 class Captcha(models.Model):

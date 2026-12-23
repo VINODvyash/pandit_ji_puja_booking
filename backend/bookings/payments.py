@@ -8,6 +8,7 @@ from django.db.models import F, Q
 
 from core import outbox
 from core.errors import ApiError, bad_request, conflict
+from pandits.models import Payout
 
 from . import gateway, notify, services
 from .models import Booking, GatewayOrder, Payment, SlotLock
@@ -137,6 +138,28 @@ def _apply_balance(b, p):
     b.paid_amount += p.amount
     b.save(update_fields=["paid_amount", "updated_at"])
     notify.balance_received(b)
+
+
+def record_cash(booking, collected_by_pandit, admin):
+    """The owner notes that the balance was paid in cash, so the customer is not asked for it again."""
+    with transaction.atomic():
+        b = Booking.objects.select_for_update().get(pk=booking.pk)
+        amount = amount_due(b, Payment.Kind.BALANCE)
+        if b.payments.filter(kind=Payment.Kind.BALANCE, status=Payment.Status.SUBMITTED).exists():
+            raise conflict("payment_pending", "Verify or reject the waiting balance payment first")
+        if collected_by_pandit and not b.pandit:
+            raise conflict("no_pandit", "This booking has no Pandit")
+        p = Payment.objects.create(
+            booking=b, kind=Payment.Kind.BALANCE, amount=amount, method="cash", utr=f"CASH-{b.pk}-{b.payments.count()}",
+            status=Payment.Status.VERIFIED, verified_at=datetime.now(UTC), verified_by=admin)
+        b.paid_amount += amount
+        b.save(update_fields=["paid_amount", "updated_at"])
+        if collected_by_pandit:
+            Payout.objects.create(pandit=b.pandit, booking=b, amount=amount, method=Payout.Method.CASH_COLLECTED,
+                                  reference=b.order_id, created_by=admin)
+        services.record(b, "payment_verified", f"admin:{admin.pk}", {"payment": p.pk, "amount": amount, "method": "cash"})
+        notify.balance_received(b)
+    return b
 
 
 # ---------------------------------------------------------------- refunds

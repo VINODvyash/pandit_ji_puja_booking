@@ -161,7 +161,7 @@ export default function BookingForm({ pujas, festivals, meta, preset, loggedIn, 
               <option value="">Any available Pandit Ji</option>
               {pandits.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {[p.name, p.experience_years ? `${p.experience_years} yrs` : "", p.languages.join("/"), p.city].filter(Boolean).join(" · ")}
+                  {[p.name, p.experience_years ? `${p.experience_years} yrs` : "", p.languages.join("/"), p.city, p.rating?.count ? `★ ${p.rating.average} (${p.rating.count})` : ""].filter(Boolean).join(" · ")}
                 </option>
               ))}
             </select>

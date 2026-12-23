@@ -9,9 +9,17 @@ from .models import Pandit
 class PanditPublicSerializer(serializers.ModelSerializer):
     """What anyone may see. The phone number is deliberately left out."""
 
+    rating = serializers.SerializerMethodField()
+
     class Meta:
         model = Pandit
-        fields = ["id", "name", "city", "bio", "experience_years", "languages", "expertise", "photo_url"]
+        fields = ["id", "name", "city", "bio", "experience_years", "languages", "expertise",
+                  "photo_url", "rating"]
+
+    def get_rating(self, p):
+        """{average, count} from completed pujas; the views annotate these."""
+        count = getattr(p, "rating_count", 0)
+        return {"average": round(p.rating_average, 1), "count": count} if count else {"average": None, "count": 0}
 
 
 class PanditAdminSerializer(serializers.ModelSerializer):
@@ -19,9 +27,20 @@ class PanditAdminSerializer(serializers.ModelSerializer):
     languages = serializers.ListField(child=serializers.CharField(max_length=40), required=False, max_length=15)
     expertise = serializers.ListField(child=serializers.RegexField(r"^[a-z0-9-]{2,60}$"), allow_empty=False, max_length=100)
 
+    has_login = serializers.SerializerMethodField()
+
+    def get_has_login(self, p):
+        return p.user_id is not None
+
+    def update(self, instance, validated_data):
+        if validated_data.get("phone", instance.phone) != instance.phone:
+            instance.user = None  # the login belonged to the old number; create a new one
+        return super().update(instance, validated_data)
+
     class Meta:
         model = Pandit
-        fields = ["id", "name", "phone", "city", "bio", "experience_years", "languages", "expertise", "photo_url",
+        fields = ["share_percent", "has_login", "id", "name", "phone", "city", "bio", "experience_years", "languages",
+                  "expertise", "photo_url",
                   "active", "sort_order"]
 
     def validate_phone(self, value):

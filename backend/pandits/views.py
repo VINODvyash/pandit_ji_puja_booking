@@ -1,3 +1,4 @@
+from django.db.models import Avg, Count, Q
 from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -20,6 +21,9 @@ class PanditListView(APIView):
         if slug and not valid_slug(slug):
             raise bad_request("invalid_puja", "Unknown puja")
         qs = eligible(slug) if slug else Pandit.objects.filter(active=True)
+        shown = Q(bookings__review__hidden=False)
+        qs = qs.annotate(rating_average=Avg("bookings__review__rating", filter=shown),
+                         rating_count=Count("bookings__review", filter=shown))
         return Response({"results": PanditPublicSerializer(qs, many=True).data})
 
 

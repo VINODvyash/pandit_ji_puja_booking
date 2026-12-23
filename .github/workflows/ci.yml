@@ -78,6 +78,10 @@ jobs:
           docker compose config -q
           cp .env.prod.example .env.prod
           DOMAIN=ci.example POSTGRES_PASSWORD=x MONGO_PASSWORD=y docker compose -f docker-compose.prod.yml config -q
+      - name: Start the production stack and check it over HTTPS
+        run: |
+          rm .env.prod
+          bash deploy/smoke_test.sh
       - uses: docker/setup-buildx-action@v3
       - name: Log in to GitHub Container Registry (main branch only)
         if: github.ref == 'refs/heads/main'

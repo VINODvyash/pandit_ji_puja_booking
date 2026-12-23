@@ -125,10 +125,25 @@ def booking_expired(b):
         "You can book again anytime."))
 
 
+def rescheduled(b, old_start):
+    again = f":{uuid.uuid4().hex[:8]}"
+    moved = f"moved from {fmt_ist(old_start)} to {fmt_ist(b.start_at)} IST"
+    _customer(b, "rescheduled", f"Namaste {b.customer_name}, your puja {b.order_id} is {moved}.", again)
+    _pandit(b, b.pandit, "rescheduled", f"Booking {b.order_id} is {moved}.\n{_job(b)}", again)
+    _owner(b, "rescheduled", f"{b.order_id} was {moved}.", again)
+
+
+def leave_clash(pandit, orders):
+    text = f"{pandit.name} marked leave but still has bookings: {', '.join(orders)}. Please reassign or call."
+    outbox.enqueue("whatsapp", {"to": "+" + settings.PANDIT["WHATSAPP"], "text": text, "event": "leave_clash"},
+                   dedupe_key=f"leave:{pandit.pk}:{uuid.uuid4().hex[:8]}")
+
+
 def reminder(b):
+    again = f":{b.reschedule_count}:{int(b.start_at.timestamp())}"  # a moved booking is reminded again
     _customer(b, "reminder", (
         f"Namaste {b.customer_name}, reminder: {b.puja_name} is scheduled for {fmt_ist(b.start_at)} IST at "
-        f"{address_text(b)}. Contact: {settings.PANDIT['PHONE']}"))
+        f"{address_text(b)}. Contact: {settings.PANDIT['PHONE']}"), again)
 
 
 def pandit_changed(b, previous):

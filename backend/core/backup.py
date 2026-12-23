@@ -26,11 +26,11 @@ MONGO_COLLECTIONS = ["pujas", "festivals", "booking_events", "enquiries"]
 
 def _pg_models():
     from accounts.models import User
-    from bookings.models import Booking, GatewayOrder, Payment, SlotLock
-    from pandits.models import Pandit
+    from bookings.models import Booking, GatewayOrder, Payment, Review, SlotLock
+    from pandits.models import Pandit, Payout
     # restore order matters (parents before children)
     return [("users", User), ("pandits", Pandit), ("bookings", Booking), ("payments", Payment),
-            ("gateway_orders", GatewayOrder), ("slot_locks", SlotLock)]
+            ("gateway_orders", GatewayOrder), ("slot_locks", SlotLock), ("reviews", Review), ("payouts", Payout)]
 
 
 def _snapshot():
@@ -120,9 +120,11 @@ def restore_backup(backup_id):
     snap = json.loads(gzip.decompress(raw))
     safety = create_backup("pre-restore", "system")
 
-    from bookings.models import Booking, GatewayOrder, Payment, SlotLock
-    from pandits.models import Pandit
+    from bookings.models import Booking, GatewayOrder, Payment, Review, SlotLock
+    from pandits.models import Pandit, Payout
     with transaction.atomic():
+        Review.objects.all().delete()
+        Payout.objects.all().delete()
         GatewayOrder.objects.all().delete()
         Payment.objects.all().delete()
         SlotLock.objects.all().delete()

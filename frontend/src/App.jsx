@@ -5,6 +5,7 @@ import BookingForm from "./BookingForm.jsx";
 import BookingView from "./BookingView.jsx";
 import EnquiryForm from "./EnquiryForm.jsx";
 import Admin from "./Admin.jsx";
+import PanditHome from "./PanditHome.jsx";
 import PujaCard from "./PujaCard.jsx";
 import { FESTIVAL_EMOJI, useSet } from "./prefs.js";
 import { ErrorBox, fmtWhen, rupees, Section, StatusBadge, Toast } from "./ui.jsx";
@@ -96,6 +97,7 @@ export default function App() {
 
   const c = meta?.pandit ?? FALLBACK_CONTACT;
   const isAdmin = user?.role === "admin";
+  const isPandit = user?.role === "pandit";
   const shown = onlySaved ? pujas.filter((p) => saved.includes(p.slug)) : pujas;
   const Tab = ({ onClick, label, icon, active }) => (
     <button type="button" onClick={onClick} className={`flex flex-col items-center gap-0.5 text-[11px] ${active ? "text-neutral-900 font-semibold" : "text-neutral-500"}`}><span className="text-xl leading-none">{icon}</span>{label}</button>
@@ -111,6 +113,7 @@ export default function App() {
           </button>
           <div className="flex items-center gap-3 text-sm">
             {isAdmin && <button type="button" onClick={() => setView(view === "admin" ? "site" : "admin")} className="rounded-full bg-neutral-900 text-white px-3 py-1 text-xs font-semibold" data-testid="admin-btn">{view === "admin" ? "Website" : "Dashboard"}</button>}
+            {isPandit && <button type="button" onClick={() => setView(view === "pandit" ? "site" : "pandit")} className="rounded-full bg-neutral-900 text-white px-3 py-1 text-xs font-semibold" data-testid="pandit-btn">{view === "pandit" ? "Website" : "My jobs"}</button>}
             {user ? (
               <><span className="hidden sm:inline text-neutral-600">Hi, {user.name.split(" ")[0]}</span><button onClick={logout} className="font-semibold text-pink-600">Logout</button></>
             ) : (
@@ -120,7 +123,7 @@ export default function App() {
         </div>
       </header>
 
-      {view === "admin" && isAdmin ? <Admin notify={notify} /> : (<>
+      {view === "admin" && isAdmin ? <Admin notify={notify} /> : view === "pandit" && isPandit ? <PanditHome notify={notify} /> : (<>
       <section className="max-w-3xl mx-auto px-4 pt-4" aria-label="Festival advance booking">
         <div className="flex gap-4 overflow-x-auto no-scrollbar py-2" data-testid="stories">
           {festivals.length === 0 && Array.from({ length: 6 }).map((_, i) => <div key={i} className="shrink-0 w-[72px] h-[72px] rounded-full skeleton" />)}

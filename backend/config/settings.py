@@ -150,6 +150,7 @@ SIMPLE_JWT = {
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
     "UPDATE_LAST_LOGIN": False,
+    "CHECK_REVOKE_TOKEN": True,  # changing a password ends existing sessions
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
 SPECTACULAR_SETTINGS = {
@@ -198,6 +199,7 @@ BOOKING = {
     "MIN_LEAD_HOURS": env_int("MIN_LEAD_HOURS", 12),
     "MAX_ADVANCE_DAYS": env_int("MAX_ADVANCE_DAYS", 180),
     "CANCEL_CUTOFF_HOURS": env_int("CANCEL_CUTOFF_HOURS", 24),
+    "MAX_RESCHEDULES": env_int("MAX_RESCHEDULES", 2),
     "WORK_START": env("WORK_START", "06:00"),
     "WORK_END": env("WORK_END", "20:00"),
     "BUFFER_MINUTES": env_int("BUFFER_MINUTES", 30),

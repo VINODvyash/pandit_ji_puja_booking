@@ -4,7 +4,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from core.errors import ApiError
 
@@ -14,7 +16,7 @@ from .serializers import LoginSerializer, RegisterSerializer, UserSerializer
 
 def _tokens(user):
     refresh = RefreshToken.for_user(user)
-    refresh["role"] = "admin" if user.is_staff else "customer"
+    refresh["role"] = UserSerializer().get_role(user)
     return {"access": str(refresh.access_token), "refresh": str(refresh)}
 
 
@@ -54,6 +56,8 @@ class RefreshView(APIView):
         try:
             old = RefreshToken(token)
             user = User.objects.get(pk=old["user_id"], is_active=True)
+            if old.get(api_settings.REVOKE_TOKEN_CLAIM) != get_md5_hash_password(user.password):
+                raise TokenError("password changed")
             old.blacklist()
         except (TokenError, User.DoesNotExist):
             raise ApiError(401, "invalid_token", "Invalid or expired refresh token") from None

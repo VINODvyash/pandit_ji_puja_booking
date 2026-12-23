@@ -91,3 +91,21 @@ class BlockSerializer(serializers.Serializer):
         if d["start_time"] >= d["end_time"]:
             raise serializers.ValidationError("start_time must be before end_time")
         return d
+
+
+class RescheduleSerializer(serializers.Serializer):
+    date = serializers.DateField()
+    time = serializers.RegexField(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class ReviewSerializer(serializers.Serializer):
+    rating = serializers.IntegerField(min_value=1, max_value=5)
+    comment = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+
+
+class ReviewUpdateSerializer(serializers.Serializer):
+    hidden = serializers.BooleanField()
+
+
+class CashSerializer(serializers.Serializer):
+    collected_by = serializers.ChoiceField(["business", "pandit"])

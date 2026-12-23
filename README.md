@@ -54,6 +54,14 @@ npm run dev                     # website on http://127.0.0.1:5173
 
 Without `run_worker` everything still works: WhatsApp messages and history are processed right after each request. The worker adds retries when a service is down, 24-hour reminders and the daily backup.
 
+## Pandit logins, earnings and changes
+
+- **Pandit login:** Dashboard → Pandits → *Give login*. He logs in on the same website with his mobile number, sees his bookings and earnings under **My jobs**, and marks leave.
+- **Earnings:** set each Pandit's share (%) before you mark pujas completed (the share is fixed at that moment). *Payments* shows what you owe; record each transfer there. Use a correction to fix a mistake.
+- **Cash balance:** on the booking, record who received it (you or the Pandit).
+- **Moving a booking:** customers can change date or time twice, up to 24 hours before (not festival bookings). The owner can always move it through `POST /api/v1/bookings/<id>/reschedule`.
+- **Ratings:** customers rate completed pujas. Only the average is public; hide unfair ones under **Ratings**.
+
 ## Dashboard
 
 Log in on the website with the admin phone and password. A **Dashboard** button appears at the top. It shows manual payments waiting for verification, all bookings with search (change Pandit, cancel and refund), Pandits and their expertise, enquiries (mark new, contacted or closed), and backups (back up now, download). The Django admin at `/admin/` is still there for anything else.
@@ -84,11 +92,22 @@ The code is tested against a stand-in for Razorpay, not the real service. Do ste
 You need a Linux server (2 GB RAM is enough) with Docker, and a domain whose DNS points to it.
 
 ```bash
-cp .env.prod.example .env.prod      # fill in every value
+python3 deploy/make_env.py          # asks a few questions, writes .env.prod with strong passwords
 docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 ```
 
 HTTPS certificates are automatic, databases are not exposed to the internet, and the API refuses to start while a required value is missing or still an example. Elasticsearch is left out to save memory; search uses the database.
+
+Full order for a new server:
+
+1. Point your domain's `A` record at the server and open ports 80 and 443.
+2. Install Docker (Engine with the Compose plugin), `git` and `python3`.
+3. `git clone` this repository and `cd` into it.
+4. Run the two commands above, then open `https://your-domain/`.
+5. In Razorpay, add the webhook URL and secret that the setup printed. Pay once with test keys, then put live keys in `.env.prod` and run the `up` command again.
+
+To update later: `git pull`, then the same `up` command. If something is wrong: `docker compose -f docker-compose.prod.yml --env-file .env.prod logs api worker`.
+`ADMIN_PASSWORD` is only used to create the account the first time.
 
 Before the first customer:
 
@@ -131,6 +150,8 @@ Interactive docs: `/api/docs/`. Prefix `/api/v1`.
 | Pandits | `GET /pandits?puja=<slug>` · admin: `GET/POST /admin/pandits`, `PATCH /admin/pandits/<id>` |
 | Payments | `POST /bookings/<id>/checkout` · `/checkout/verify` · `POST /payments/razorpay/webhook` · admin: `/admin/payments/<id>/refund`, `/admin/bookings/<id>/assign` |
 | Booking | `POST /quote` · `GET /captcha` · `POST /bookings` · `GET /bookings/<id>` · `GET /bookings/<id>/payment-info` · `POST /bookings/<id>/payments` · `POST /bookings/<id>/cancel` · `GET /bookings/<id>/history` · `GET /me/bookings` |
+| Pandit login | `GET /pandit/me` · `POST/DELETE /pandit/leave` · admin: `/admin/pandits/<id>/login` and `/payouts` |
+| Changes | `POST /bookings/<id>/reschedule` · `/review` · admin: `/admin/bookings/<id>/cash` · `/admin/reviews` |
 | Enquiry | `POST /enquiries` |
 | Auth | `POST /auth/register` · `/auth/login` · `/auth/refresh` · `/auth/logout` · `GET /auth/me` |
 | Admin | `/admin/bookings` · `/admin/payments/<id>/verify` and `/reject` · `/admin/enquiries` · `/admin/pujas` · `/admin/blocks` (block leave days) · `/admin/stats` · `/admin/backups` · `/admin/reindex` |
@@ -166,4 +187,4 @@ GitHub Actions runs lint, migration check, the tests against real PostgreSQL, Mo
 
 ## Not included yet
 
-A login for Pandits (they get jobs on WhatsApp), different prices per Pandit, payouts to Pandits, ratings, customer reschedule, marking leave from the website (use `POST /api/v1/admin/blocks`), and email notifications.
+Different prices per Pandit, automatic bank transfers to Pandits (payouts are recorded, you send the money), OTP phone verification, password reset by the user, and email notifications.
